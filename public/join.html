@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b3a8c">
+  <title>AC Live</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    body { min-height: 100dvh; display: flex; flex-direction: column; }
+    header { padding: 18px 20px; }
+    main { flex: 1; padding: 0 16px 24px; display: flex; flex-direction: column; justify-content: center; max-width: 520px; width: 100%; margin: 0 auto; }
+    h1 { font-size: 1.5rem; margin: 0 0 6px; color: var(--ac-blu); }
+    h2 { font-size: 1.25rem; margin: 0 0 14px; color: var(--ac-blu); line-height: 1.35; }
+    p { line-height: 1.5; }
+    .card button { width: 100%; margin-top: 14px; font-size: 1.15rem; }
+    .center { text-align: center; }
+    .big-emoji { font-size: 64px; margin: 4px 0 8px; animation: pulse 2s infinite ease-in-out; display: inline-block; }
+    .counter { text-align: right; font-size: .85rem; opacity: .6; margin-top: 4px; }
+    .team { border-radius: var(--radius); padding: 28px 20px; text-align: center; color: #fff; font-weight: 900; font-size: 1.6rem; margin-top: 16px; text-shadow: 0 2px 6px rgba(0,0,0,.25); animation: pop .5s ease; }
+    .hello { color: #fff; text-align: center; margin-bottom: 16px; font-weight: 700; }
+    .conn { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); background: var(--errore); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: .85rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <header><div class="brand"><div class="logo">AC</div><div>AC Live<small>Azione Cattolica</small></div></div></header>
+
+  <main>
+    <div id="hello" class="hello hidden"></div>
+
+    <!-- 1. Inserimento nome -->
+    <section id="s-name" class="card hidden">
+      <h1>Benvenuto! 👋</h1>
+      <p class="muted">Scrivi il tuo nome per partecipare.</p>
+      <form id="f-name">
+        <input id="name" maxlength="30" autocomplete="given-name" placeholder="Il tuo nome" required>
+        <button type="submit">Entra</button>
+        <p class="error" id="e-name"></p>
+      </form>
+    </section>
+
+    <!-- 2. Attesa -->
+    <section id="s-wait" class="card center hidden">
+      <div class="big-emoji">⏳</div>
+      <h2 id="wait-title">Sei dentro!</h2>
+      <p class="muted" id="wait-text">Aspetta che parta la domanda sullo schermo.</p>
+    </section>
+
+    <!-- 3. Risposta -->
+    <section id="s-question" class="card hidden">
+      <span class="badge">Domanda</span>
+      <h2 id="question" style="margin-top:10px"></h2>
+      <form id="f-answer">
+        <textarea id="answer" maxlength="280" placeholder="Scrivi qui la tua risposta…" required></textarea>
+        <div class="counter"><span id="count">0</span>/280</div>
+        <button type="submit">Invia risposta</button>
+        <p class="error" id="e-answer"></p>
+      </form>
+      <p class="muted" style="font-size:.85rem;margin:6px 0 0">Puoi rispondere una sola volta.</p>
+    </section>
+
+    <!-- 4. Inviata -->
+    <section id="s-done" class="card center hidden">
+      <div class="big-emoji">✅</div>
+      <h2>Risposta inviata!</h2>
+      <p class="muted">Guarda lo schermo 👀</p>
+    </section>
+
+    <div id="team" class="team hidden"></div>
+  </main>
+
+  <div id="conn" class="conn hidden">Connessione in corso…</div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const store = {
+      get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+      set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+      del(k) { try { localStorage.removeItem(k); } catch {} },
+    };
+    function newId() {
+      if (crypto.randomUUID) return crypto.randomUUID();
+      return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+    }
+    let deviceId = store.get('ac_device');
+    if (!deviceId) { deviceId = newId(); store.set('ac_device', deviceId); }
+
+    const socket = io();
+    let me = null;
+
+    function show(id) {
+      ['s-name', 's-wait', 's-question', 's-done'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
+    }
+
+    socket.on('connect', () => {
+      $('conn').classList.add('hidden');
+      socket.emit('join:hello', { deviceId, name: store.get('ac_name') });
+    });
+    socket.on('disconnect', () => $('conn').classList.remove('hidden'));
+
+    socket.on('kicked', () => {
+      store.del('ac_name');
+      me = null;
+      $('name').value = '';
+      $('hello').classList.add('hidden');
+      $('team').classList.add('hidden');
+      show('s-name');
+    });
+
+    socket.on('me', (s) => {
+      const prevRound = me && me.round;
+      me = s;
+      if (!s.registered) { show('s-name'); $('hello').classList.add('hidden'); return; }
+
+      $('hello').textContent = 'Ciao ' + s.name + '!';
+      $('hello').classList.remove('hidden');
+
+      if (s.team) {
+        $('team').textContent = 'Sei nella ' + s.team.name;
+        $('team').style.background = s.team.color;
+        $('team').classList.remove('hidden');
+      } else {
+        $('team').classList.add('hidden');
+      }
+
+      if (s.answered) return show('s-done');
+      if (s.phase === 'question') {
+        if (prevRound !== s.round) { $('answer').value = ''; $('count').textContent = '0'; $('e-answer').textContent = ''; }
+        $('question').textContent = s.question;
+        return show('s-question');
+      }
+      $('wait-title').textContent = s.phase === 'closed' ? 'Risposte chiuse' : 'Sei dentro!';
+      $('wait-text').textContent = s.phase === 'closed'
+        ? 'Aspetta la prossima domanda.'
+        : 'Aspetta che parta la domanda sullo schermo.';
+      show('s-wait');
+    });
+
+    $('f-name').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = $('name').value.trim();
+      $('e-name').textContent = '';
+      socket.emit('join:register', { deviceId, name }, (r) => {
+        if (!r || !r.ok) return ($('e-name').textContent = (r && r.error) || 'Errore');
+        store.set('ac_name', name);
+      });
+    });
+
+    $('answer').addEventListener('input', () => ($('count').textContent = $('answer').value.length));
+
+    $('f-answer').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const btn = e.submitter || $('f-answer').querySelector('button');
+      btn.disabled = true;
+      $('e-answer').textContent = '';
+      socket.emit('join:answer', { deviceId, text: $('answer').value }, (r) => {
+        btn.disabled = false;
+        if (!r || !r.ok) $('e-answer').textContent = (r && r.error) || 'Errore';
+      });
+    });
+  </script>
+</body>
+</html>

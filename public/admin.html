@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AC Live – Dashboard</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    body { min-height: 100vh; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; gap: 12px; flex-wrap: wrap; }
+    .wrap { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 20px; padding: 0 24px 24px; }
+    @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; padding: 0 16px 16px; } }
+    .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+    .card h3 { margin: 0 0 12px; color: var(--ac-blu); font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .row > button { flex: 1; }
+    .seg { display: flex; background: var(--grigio); border-radius: 14px; padding: 4px; gap: 4px; }
+    .seg button { flex: 1; background: transparent; box-shadow: none; color: var(--ac-blu); padding: 10px; }
+    .seg button.on { background: var(--ac-blu); color: #fff; }
+    textarea { min-height: 90px; }
+    .phase { font-weight: 800; }
+    table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    th { text-align: left; font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: #6b7a99; padding: 6px; }
+    td { padding: 6px; border-top: 1px solid var(--grigio); vertical-align: middle; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: #c3c9d6; margin-right: 6px; }
+    .dot.on { background: var(--ok); }
+    .g { width: 34px; padding: 6px 0; font-size: .85rem; border-radius: 10px; box-shadow: none; }
+    .g.M { background: #d7e6ff; color: #1652b8; }
+    .g.F { background: #ffd9e4; color: #b8164f; }
+    .g.\? { background: #eee; color: #777; }
+    select { font-family: inherit; font-size: .85rem; padding: 6px; border-radius: 8px; border: 2px solid var(--grigio); max-width: 130px; }
+    .list { max-height: 420px; overflow: auto; }
+    .ans { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--grigio); }
+    .ans p { margin: 0; flex: 1; word-break: break-word; }
+    .ans small { color: #6b7a99; font-weight: 700; display: block; }
+    .teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+    .team { border-radius: 14px; padding: 10px 12px; color: #fff; font-size: .85rem; }
+    .team b { display: block; font-size: .95rem; margin-bottom: 4px; }
+    .team span { display: inline-block; background: rgba(255,255,255,.9); color: var(--testo); border-radius: 8px; padding: 2px 6px; margin: 2px 2px 0 0; font-weight: 600; }
+    .stats { font-size: .85rem; color: #6b7a99; font-weight: 700; }
+    label.chk { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; }
+    label.chk input { width: auto; }
+    #login { max-width: 380px; margin: 12vh auto; }
+    .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--errore); color: #fff; padding: 10px 18px; border-radius: 12px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><div class="logo">AC</div><div>AC Live<small>Dashboard</small></div></div>
+    <div class="row">
+      <a class="btn" href="/display" target="ac-display" id="open-display">📽️ Apri schermo proiettore</a>
+    </div>
+  </header>
+
+  <section id="login" class="card hidden">
+    <h3>Accesso dashboard</h3>
+    <form id="f-login">
+      <input id="pin" type="password" placeholder="PIN" autocomplete="current-password">
+      <button style="width:100%;margin-top:12px">Entra</button>
+      <p class="error" id="e-login"></p>
+    </form>
+  </section>
+
+  <div class="wrap hidden" id="app">
+    <div class="col">
+      <section class="card">
+        <h3>Cosa mostra il proiettore</h3>
+        <div class="seg" id="views">
+          <button data-view="lobby">QR / Lobby</button>
+          <button data-view="answers">Risposte</button>
+          <button data-view="teams">Squadre</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>Domanda <span class="phase" id="phase"></span></h3>
+        <textarea id="q" maxlength="300" placeholder="Scrivi la domanda…"></textarea>
+        <div class="row" style="margin-top:12px">
+          <button id="start">▶ START</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button id="stop" class="secondary">⏹ Chiudi risposte</button>
+          <button id="reopen" class="secondary">↺ Riapri</button>
+        </div>
+        <div class="row" style="margin-top:14px; justify-content: space-between">
+          <label class="chk"><input type="checkbox" id="names"> Mostra i nomi sulle risposte</label>
+          <a href="#" id="export" class="stats">⬇ Esporta CSV</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>Squadre <span class="stats" id="gstats"></span></h3>
+        <div class="row">
+          <button id="mk" class="blue">🎲 Genera 6 squadre</button>
+          <button id="clr" class="secondary">Cancella</button>
+        </div>
+        <p class="stats" style="margin:10px 0 0">Il sesso è stimato dal nome: correggilo cliccando M/F/? nella tabella partecipanti. Chi entra dopo viene inserito automaticamente nella squadra più adatta.</p>
+        <div class="teams" id="teams" style="margin-top:12px"></div>
+      </section>
+
+      <section class="card">
+        <h3>Zona pericolosa</h3>
+        <button id="reset" class="danger" style="width:100%">Azzera tutto (partecipanti, risposte, squadre)</button>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card">
+        <h3>Risposte <span class="badge" id="acount">0</span></h3>
+        <div class="list" id="answers"></div>
+      </section>
+      <section class="card">
+        <h3>Partecipanti <span class="badge" id="pcount">0</span></h3>
+        <div class="list">
+          <table>
+            <thead><tr><th>Nome</th><th>Sesso</th><th>Risposto</th><th>Squadra</th><th></th></tr></thead>
+            <tbody id="people"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const TEAM_NAMES = ['Rossa', 'Gialla', 'Verde', 'Azzurra', 'Viola', 'Arancione'];
+    const socket = io();
+    let pin = sessionStorage.getItem('ac_pin') || '';
+    let S = null;
+
+    function toast(msg) {
+      const t = el('div', 'toast', msg); document.body.appendChild(t); setTimeout(() => t.remove(), 2500);
+    }
+    function send(ev, payload) {
+      socket.emit(ev, payload || {}, (r) => { if (r && !r.ok && r.error) toast(r.error); });
+    }
+
+    function auth() {
+      socket.emit('admin:auth', { pin }, (r) => {
+        if (r && r.ok) {
+          sessionStorage.setItem('ac_pin', pin);
+          $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+        } else {
+          $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+          if (pin) $('e-login').textContent = 'PIN errato';
+        }
+      });
+    }
+    socket.on('connect', auth);
+    $('f-login').onsubmit = (e) => { e.preventDefault(); pin = $('pin').value; auth(); };
+
+    $('open-display').onclick = (e) => {
+      e.preventDefault();
+      window.open('/display', 'ac-display', 'popup,width=1280,height=720');
+    };
+    document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => send('admin:view', { view: b.dataset.view })));
+    $('start').onclick = () => {
+      if (S && S.phase === 'question' && S.answers.length && !confirm('Avviare una nuova domanda? Le risposte attuali verranno archiviate (restano nel CSV).')) return;
+      send('admin:start', { question: $('q').value });
+    };
+    $('stop').onclick = () => send('admin:stop');
+    $('reopen').onclick = () => send('admin:reopen');
+    $('names').onchange = (e) => send('admin:showNames', { value: e.target.checked });
+    $('export').onclick = (e) => { e.preventDefault(); location.href = '/api/export.csv?pin=' + encodeURIComponent(pin); };
+    $('mk').onclick = () => {
+      if (S && S.teams && !confirm('Rigenerare le squadre? Quelle attuali verranno rimescolate.')) return;
+      send('admin:makeTeams');
+    };
+    $('clr').onclick = () => confirm('Cancellare le squadre?') && send('admin:clearTeams');
+    $('reset').onclick = () => confirm('Sicuro? Tutti i partecipanti dovranno reinserire il nome.') && send('admin:resetAll');
+
+    socket.on('state', (s) => {
+      S = s;
+      document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === s.view));
+      $('phase').textContent = { lobby: '⚪ non avviata', question: '🟢 aperta', closed: '🔴 chiusa' }[s.phase];
+      if (!$('q').value && s.question) $('q').value = s.question;
+      $('names').checked = s.showNames;
+
+      // Risposte
+      $('acount').textContent = s.answers.length;
+      const a = $('answers'); a.innerHTML = '';
+      if (!s.answers.length) a.appendChild(el('p', 'stats', 'Nessuna risposta per ora.'));
+      [...s.answers].reverse().forEach((x) => {
+        const row = el('div', 'ans');
+        const p = el('p', null, x.text); p.prepend(el('small', null, x.name));
+        const del = el('button', 'small secondary', '🗑'); del.title = 'Elimina risposta (dal proiettore)';
+        del.onclick = () => send('admin:deleteAnswer', { id: x.id });
+        row.append(p, del); a.appendChild(row);
+      });
+
+      // Partecipanti
+      $('pcount').textContent = s.participants.length;
+      const tb = $('people'); tb.innerHTML = '';
+      [...s.participants].sort((x, y) => x.name.localeCompare(y.name, 'it')).forEach((p) => {
+        const tr = el('tr');
+        const name = el('td'); name.append(el('span', 'dot' + (p.online ? ' on' : '')), document.createTextNode(p.name));
+        const g = el('td'); const gb = el('button', 'g ' + p.gender, p.gender);
+        gb.title = 'Clicca per cambiare';
+        gb.onclick = () => send('admin:setGender', { id: p.id, gender: { M: 'F', F: '?', '?': 'M' }[p.gender] });
+        g.appendChild(gb);
+        const ans = el('td', null, p.answered ? '✅' : '—');
+        if (p.answered) {
+          const again = el('button', 'small secondary', '↺'); again.title = 'Permetti di rispondere di nuovo';
+          again.style.marginLeft = '6px';
+          again.onclick = () => send('admin:allowAgain', { id: p.id });
+          ans.appendChild(again);
+        }
+        const t = el('td');
+        if (s.teams) {
+          const sel = el('select');
+          sel.appendChild(new Option('—', -1));
+          TEAM_NAMES.forEach((n, i) => sel.appendChild(new Option(n, i)));
+          sel.value = p.team;
+          sel.onchange = () => send('admin:moveTeam', { id: p.id, team: +sel.value });
+          t.appendChild(sel);
+        } else t.textContent = '—';
+        const rm = el('td'); const rb = el('button', 'small secondary', '✕'); rb.title = 'Rimuovi';
+        rb.onclick = () => confirm('Rimuovere ' + p.name + '?') && send('admin:remove', { id: p.id });
+        rm.appendChild(rb);
+        tr.append(name, g, ans, t, rm); tb.appendChild(tr);
+      });
+
+      const cnt = (g) => s.participants.filter((p) => p.gender === g).length;
+      $('gstats').textContent = `♀ ${cnt('F')} · ♂ ${cnt('M')} · ? ${cnt('?')}`;
+
+      // Squadre
+      const tbox = $('teams'); tbox.innerHTML = '';
+      (s.teams || []).forEach((t) => {
+        const c = el('div', 'team'); c.style.background = t.color;
+        const f = t.members.filter((m) => m.gender === 'F').length, m = t.members.filter((m) => m.gender === 'M').length;
+        c.appendChild(el('b', null, `${t.name} (${t.members.length}) ♀${f} ♂${m}`));
+        t.members.forEach((m) => c.appendChild(el('span', null, m.name)));
+        tbox.appendChild(c);
+      });
+    });
+  </script>
+</body>
+</html>

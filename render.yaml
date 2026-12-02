@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ac-live
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: ADMIN_PIN
+        sync: false
