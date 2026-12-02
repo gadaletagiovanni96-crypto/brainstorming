@@ -1,7 +1,7 @@
 {
   "name": "ac-domande-live",
   "version": "1.0.0",
-  "description": "Domande e risposte live con QR code e divisione in squadre - Azione Cattolica",
+  "description": "Domande e risposte live con QR code e divisione in squadre - ACR Sant'Achille",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

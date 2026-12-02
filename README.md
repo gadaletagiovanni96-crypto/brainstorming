@@ -1,6 +1,6 @@
-# AC Live – domande dal vivo con QR code
+# ACR Sant'Achille – domande dal vivo con QR code
 
-Web app per incontri di Azione Cattolica:
+Web app per gli incontri dell'ACR Sant'Achille:
 
 - **/display** → schermo del proiettore: QR code, risposte che arrivano in diretta, squadre.
 - **/admin** → dashboard (protetta da PIN): carichi la lista dei ragazzi (ognuno riceve un codice di 4 cifre),

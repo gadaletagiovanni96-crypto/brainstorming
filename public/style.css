@@ -33,7 +33,7 @@ body {
 .brand .logo {
   width: 44px; height: 44px; border-radius: 12px;
   background: var(--ac-giallo); color: var(--ac-blu);
-  display: grid; place-items: center; font-weight: 900; font-size: 20px;
+  display: grid; place-items: center; font-weight: 900; font-size: 16px; letter-spacing: -.02em;
   box-shadow: 0 4px 0 var(--ac-giallo-scuro);
 }
 .brand small { display: block; font-weight: 600; opacity: .8; font-size: .7em; letter-spacing: .08em; text-transform: uppercase; }
