@@ -1,4 +1,14 @@
 const path = require('path');
+const fs = require('fs');
+
+// Legge il file .env se esiste (comodo in locale: MONGODB_URI, ADMIN_PIN...)
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+} catch {}
+
 const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
@@ -7,6 +17,8 @@ const QRCode = require('qrcode');
 const { Server } = require('socket.io');
 const { guessGender } = require('./lib/gender');
 const { TEAMS, makeTeams, bestTeamFor } = require('./lib/teams');
+const { createStore } = require('./lib/store');
+const { codesPdf } = require('./lib/pdf');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_PIN = process.env.ADMIN_PIN || 'ac2026';
@@ -20,8 +32,9 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 // ---------------------------------------------------------------------------
-// Stato (in memoria). La lista ragazzi ha una copia di sicurezza nel browser
-// della dashboard, che la ricarica da sola se il server si riavvia.
+// Stato. Tenuto in memoria per velocità e salvato su MongoDB (se MONGODB_URI è
+// impostata). Senza database, la lista ragazzi ha comunque una copia di sicurezza
+// nel browser della dashboard, che la ricarica se il server si riavvia.
 // ---------------------------------------------------------------------------
 const state = {
   phase: 'lobby', // lobby | question | closed
@@ -29,12 +42,24 @@ const state = {
   question: '',
   round: 0,
   roster: new Map(), // code -> { code, name, gender, deviceId, online, joinedAt }
-  answers: [], // { id, text, ts } — ANONIME: non si salva chi ha scritto cosa
+  answers: [], // { id, n, text } — ANONIME: non si salva chi ha scritto cosa
   answered: new Set(), // codici che hanno già risposto al round corrente
   teams: null, // array di array di codici
-  history: [],
 };
 let answerSeq = 0;
+let store = null; // inizializzato all'avvio
+
+function persistMeta() {
+  store.saveMeta({
+    phase: state.phase,
+    view: state.view,
+    question: state.question,
+    round: state.round,
+    teams: state.teams,
+    answered: [...state.answered].sort(), // ordinato: non rivela l'ordine di risposta
+  });
+}
+const saveP = (r) => store.saveParticipant(r);
 
 const clean = (s, max) =>
   String(s || '')
@@ -107,6 +132,7 @@ function adminState() {
       team: teamIndexOf(r.code),
     })),
     answeredCount: state.answered.size,
+    storage: store.kind,
     teams: teamsPayload(),
   };
 }
@@ -132,6 +158,7 @@ function broadcast() {
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
+    persistMeta();
     updateOnline();
     io.to('display').emit('state', publicState());
     io.to('admin').emit('state', adminState());
@@ -162,6 +189,7 @@ function claim(deviceId, rawCode) {
   if (!r.deviceId) {
     r.deviceId = deviceId;
     r.joinedAt = Date.now();
+    saveP(r);
     if (state.teams && teamIndexOf(code) < 0) {
       const idx = bestTeamFor(r.gender, state.teams, (c) => state.roster.get(c)?.gender);
       state.teams[idx].push(code);
@@ -211,22 +239,36 @@ const csv = (res, filename, rows) => {
   res.send('﻿' + rows.map((r) => r.map(esc).join(';')).join('\n'));
 };
 
-app.get('/api/export.csv', (req, res) => {
+app.get('/api/export.csv', async (req, res) => {
   if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
-  const rounds = [...state.history];
-  if (state.answers.length) rounds.push({ round: state.round, question: state.question, answers: state.answers });
   const rows = [['round', 'domanda', 'risposta']];
-  for (const r of rounds)
-    for (const a of r.answers) rows.push([r.round, r.question, a.text]);
+  for (const a of await store.archive()) rows.push([a.round, a.question, a.text]);
   csv(res, 'risposte.csv', rows);
+});
+
+app.get('/api/archive', async (req, res) => {
+  if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
+  const rounds = [];
+  for (const a of await store.archive()) {
+    let r = rounds[rounds.length - 1];
+    if (!r || r.round !== a.round) rounds.push((r = { round: a.round, question: a.question, answers: [] }));
+    r.answers.push(a.text);
+  }
+  res.json(rounds.reverse());
+});
+
+const sortedRoster = () => [...state.roster.values()].sort((a, b) => a.name.localeCompare(b.name, 'it'));
+
+app.get('/api/codes.pdf', async (req, res) => {
+  if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
+  if (!state.roster.size) return res.status(400).send('La lista ragazzi è vuota');
+  await codesPdf(res, sortedRoster(), baseUrl(req) + '/');
 });
 
 app.get('/api/codes.csv', (req, res) => {
   if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
   const rows = [['nome', 'codice', 'sesso']];
-  [...state.roster.values()]
-    .sort((a, b) => a.name.localeCompare(b.name, 'it'))
-    .forEach((r) => rows.push([r.name, r.code, r.gender]));
+  sortedRoster().forEach((r) => rows.push([r.name, r.code, r.gender]));
   csv(res, 'codici-ragazzi.csv', rows);
 });
 
@@ -268,7 +310,9 @@ io.on('connection', (socket) => {
     const t = clean(text, MAX_ANSWER);
     if (!t) return reply({ ok: false, error: 'La risposta è vuota' });
     state.answered.add(code);
-    state.answers.push({ id: ++answerSeq, text: t, ts: Date.now() });
+    const a = { id: crypto.randomUUID(), n: ++answerSeq, text: t };
+    state.answers.push(a);
+    store.insertAnswer({ _id: a.id, round: state.round, question: state.question, n: a.n, text: a.text });
     reply({ ok: true });
     broadcast();
   });
@@ -278,7 +322,7 @@ io.on('connection', (socket) => {
     if (pin !== ADMIN_PIN) return ack && ack({ ok: false });
     socket.join('admin');
     socket.data.admin = true;
-    ack && ack({ ok: true, rosterEmpty: state.roster.size === 0 });
+    ack && ack({ ok: true, rosterEmpty: state.roster.size === 0, storage: store.kind });
     updateOnline();
     socket.emit('state', adminState());
   });
@@ -301,7 +345,9 @@ io.on('connection', (socket) => {
       if (!p || existing.has(p.name.toLowerCase())) { skipped++; continue; }
       if (state.roster.size >= MAX_ROSTER) return { ok: false, error: `Massimo ${MAX_ROSTER} ragazzi` };
       const code = newCode();
-      state.roster.set(code, { code, name: p.name, gender: p.gender, deviceId: null, online: false, joinedAt: null });
+      const r = { code, name: p.name, gender: p.gender, deviceId: null, online: false, joinedAt: null };
+      state.roster.set(code, r);
+      saveP(r);
       existing.add(p.name.toLowerCase());
       added++;
     }
@@ -316,7 +362,9 @@ io.on('connection', (socket) => {
       const name = clean(r.name, MAX_NAME);
       if (code.length < 4 || name.length < 2 || state.roster.has(code)) continue;
       const gender = ['M', 'F', '?'].includes(r.gender) ? r.gender : guessGender(name);
-      state.roster.set(code, { code, name, gender, deviceId: null, online: false, joinedAt: null });
+      const p = { code, name, gender, deviceId: null, online: false, joinedAt: null };
+      state.roster.set(code, p);
+      saveP(p);
     }
     io.emit('rehello'); // i telefoni rimandano il loro codice
     return { ok: true, restored: state.roster.size };
@@ -325,7 +373,7 @@ io.on('connection', (socket) => {
   adminOn('admin:rename', ({ code, name }) => {
     const r = state.roster.get(code);
     const n = clean(name, MAX_NAME);
-    if (r && n.length >= 2) r.name = n;
+    if (r && n.length >= 2) { r.name = n; saveP(r); }
   });
 
   adminOn('admin:release', ({ code }) => {
@@ -334,6 +382,7 @@ io.on('connection', (socket) => {
     if (!r || !r.deviceId) return;
     kickDevice(r.deviceId, 'Il tuo codice è stato scollegato. Reinseriscilo.');
     r.deviceId = null;
+    saveP(r);
   });
 
   adminOn('admin:removeRoster', ({ code }) => {
@@ -341,6 +390,7 @@ io.on('connection', (socket) => {
     if (!r) return;
     if (r.deviceId) kickDevice(r.deviceId, 'Sei stato rimosso dalla lista.');
     state.roster.delete(code);
+    store.deleteParticipant(code);
     state.answered.delete(code);
     if (state.teams) state.teams = state.teams.map((t) => t.filter((c) => c !== code));
   });
@@ -348,8 +398,6 @@ io.on('connection', (socket) => {
   adminOn('admin:start', ({ question }) => {
     const q = clean(question, 300);
     if (!q) return { ok: false, error: 'Scrivi una domanda' };
-    if (state.question && state.answers.length)
-      state.history.push({ round: state.round, question: state.question, answers: state.answers });
     state.round++;
     state.question = q;
     state.answers = [];
@@ -361,7 +409,10 @@ io.on('connection', (socket) => {
   adminOn('admin:stop', () => { if (state.phase === 'question') state.phase = 'closed'; });
   adminOn('admin:reopen', () => { if (state.question) state.phase = 'question'; });
   adminOn('admin:view', ({ view }) => { if (['lobby', 'answers', 'teams'].includes(view)) state.view = view; });
-  adminOn('admin:deleteAnswer', ({ id }) => { state.answers = state.answers.filter((x) => x.id !== id); });
+  adminOn('admin:deleteAnswer', ({ id }) => {
+    state.answers = state.answers.filter((x) => x.id !== id);
+    store.deleteAnswer(id);
+  });
 
   adminOn('admin:makeTeams', ({ includeAbsent }) => {
     const people = (includeAbsent ? [...state.roster.values()] : joined()).map((r) => ({ id: r.code, gender: r.gender }));
@@ -371,7 +422,7 @@ io.on('connection', (socket) => {
   adminOn('admin:clearTeams', () => { state.teams = null; if (state.view === 'teams') state.view = 'lobby'; });
   adminOn('admin:setGender', ({ code, gender }) => {
     const r = state.roster.get(code);
-    if (r && ['M', 'F', '?'].includes(gender)) r.gender = gender;
+    if (r && ['M', 'F', '?'].includes(gender)) { r.gender = gender; saveP(r); }
   });
   adminOn('admin:moveTeam', ({ code, team }) => {
     if (!state.teams || !state.roster.has(code)) return;
@@ -379,24 +430,77 @@ io.on('connection', (socket) => {
     if (team >= 0 && team < state.teams.length) state.teams[team].push(code);
   });
 
-  // Nuova sessione: tiene la lista ragazzi e i codici, azzera il resto
+  // Nuovo incontro: tiene lista e codici, scollega i telefoni, azzera domanda e squadre.
+  // Le risposte già date restano nell'archivio.
   adminOn('admin:resetSession', () => {
-    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', round: 0, answers: [], answered: new Set(), teams: null, history: [] });
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null });
+    for (const r of state.roster.values()) {
+      if (r.deviceId) kickDevice(r.deviceId, '');
+      r.deviceId = null;
+      r.joinedAt = null;
+      saveP(r);
+    }
   });
 
-  // Cancella anche la lista e i codici
+  // Cancella lista e codici (l'archivio risposte resta)
   adminOn('admin:resetAll', () => {
-    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', round: 0, answers: [], answered: new Set(), teams: null, history: [] });
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null });
     state.roster.clear();
+    store.clearParticipants();
     io.emit('kicked', '');
+  });
+
+  socket.on('admin:clearArchive', async (payload, ack) => {
+    if (!socket.data.admin) return ack && ack({ ok: false, error: 'Non autorizzato' });
+    await store.clearArchive();
+    state.answers = [];
+    ack && ack({ ok: true });
+    broadcast();
   });
 
   socket.on('disconnect', () => broadcast());
 });
 
-server.listen(PORT, () => {
-  console.log(`\n  Server avviato sulla porta ${PORT}`);
-  console.log(`  Dashboard:  http://localhost:${PORT}/admin   (PIN: ${process.env.ADMIN_PIN ? '***' : ADMIN_PIN})`);
-  console.log(`  Proiettore: http://localhost:${PORT}/display`);
-  console.log(`  Telefoni:   http://${lanIp()}:${PORT}/  (stessa rete Wi-Fi)\n`);
+async function main() {
+  store = await createStore();
+  const saved = await store.load();
+  for (const p of saved.participants) {
+    state.roster.set(p._id, { code: p._id, name: p.name, gender: p.gender, deviceId: p.deviceId || null, online: false, joinedAt: p.joinedAt || null });
+  }
+  if (saved.meta) {
+    const m = saved.meta;
+    Object.assign(state, {
+      phase: m.phase || 'lobby',
+      view: m.view || 'lobby',
+      question: m.question || '',
+      round: m.round || 0,
+      teams: Array.isArray(m.teams) ? m.teams : null,
+      answered: new Set(m.answered || []),
+    });
+  }
+  state.answers = saved.answers.map((a) => ({ id: a._id, n: a.n, text: a.text }));
+  answerSeq = state.answers.reduce((mx, a) => Math.max(mx, a.n || 0), 0);
+  server.listen(PORT, () => {
+    console.log(`\n  Archivio: ${store.kind}  (${state.roster.size} ragazzi in lista)`);
+    console.log(`  Server avviato sulla porta ${PORT}`);
+    console.log(`  Dashboard:  http://localhost:${PORT}/admin   (PIN: ${process.env.ADMIN_PIN ? '***' : ADMIN_PIN})`);
+    console.log(`  Proiettore: http://localhost:${PORT}/display`);
+    console.log(`  Telefoni:   http://${lanIp()}:${PORT}/  (stessa rete Wi-Fi)\n`);
+  });
+}
+
+// Render (e Ctrl+C) mandano un segnale prima di spegnere: salvo lo stato e chiudo
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    if (store) {
+      persistMeta();
+      await store.flush();
+    }
+    process.exit(0);
+  });
+}
+
+main().catch((err) => {
+  console.error('Avvio fallito:', err.message);
+  process.exit(1);
 });

@@ -3,39 +3,56 @@
 Web app per incontri di Azione Cattolica:
 
 - **/display** → schermo del proiettore: QR code, risposte che arrivano in diretta, squadre.
-- **/admin** → dashboard (protetta da PIN): carichi la lista dei ragazzi (ognuno riceve un codice numerico di 4 cifre), stampi i bigliettini, imposti la domanda, premi START, generi le 6 squadre.
+- **/admin** → dashboard (protetta da PIN): carichi la lista dei ragazzi (ognuno riceve un codice di 4 cifre),
+  scarichi il **PDF dei bigliettini** da ritagliare, imposti la domanda, premi START, generi le 6 squadre,
+  consulti l'archivio delle risposte.
 - **/** → pagina per gli smartphone (ci arrivano dal QR): codice → risposta (una sola per domanda).
 
-Le risposte sono **anonime**: il server non salva chi ha scritto cosa (né sul proiettore, né in dashboard, né nel CSV).
+Le risposte sono **anonime**: il server non salva chi ha scritto cosa (né sul proiettore, né in dashboard,
+né nel database, né nel CSV).
 
 Ogni codice vale su un solo telefono; dalla dashboard si può "scollegare" (🔓) per usarlo su un altro.
-Se il server si riavvia, la dashboard ricarica la lista dal proprio browser e i telefoni si ricollegano da soli.
+
+## Database (MongoDB)
+
+Se è impostata la variabile `MONGODB_URI`, lista ragazzi, codici, stato e risposte vengono salvati su MongoDB
+e sopravvivono ai riavvii: la lista si può preparare da casa giorni prima.
+Senza `MONGODB_URI` l'app funziona lo stesso, ma tutto resta in memoria.
+
+Collezioni (database `aclive`, modificabile con `MONGODB_DB`):
+
+| Collezione     | Contenuto                                                        |
+|----------------|------------------------------------------------------------------|
+| `participants` | codice, nome, sesso, telefono collegato                          |
+| `answers`      | round, domanda, testo — **nessun riferimento a chi ha risposto** |
+| `meta`         | stato corrente (domanda, fase, squadre, chi ha già risposto)     |
 
 ## Avvio in locale
 
 ```bash
 npm install
+cp .env.example .env    # poi metti il tuo ADMIN_PIN e MONGODB_URI (facoltativo)
 npm start
 ```
 
-Poi apri `http://localhost:3000/admin` (PIN predefinito `ac2026`) e da lì "Apri schermo proiettore".
+Apri `http://localhost:3000/admin` e da lì "Apri schermo proiettore".
 I telefoni devono essere sulla **stessa Wi-Fi** del computer: il QR punta in automatico all'IP di rete.
 
-Variabili d'ambiente:
-
-| Variabile    | Default  | A cosa serve                                    |
-|--------------|----------|-------------------------------------------------|
-| `ADMIN_PIN`  | `ac2026` | PIN della dashboard                             |
-| `PORT`       | `3000`   | Porta (Render la imposta da solo)              |
-| `PUBLIC_URL` | –        | Forza l'indirizzo usato nel QR (di solito inutile) |
+| Variabile     | Default  | A cosa serve                                   |
+|---------------|----------|------------------------------------------------|
+| `ADMIN_PIN`   | `ac2026` | PIN della dashboard (**cambialo!**)            |
+| `MONGODB_URI` | –        | Connessione MongoDB (es. Atlas)                |
+| `MONGODB_DB`  | `aclive` | Nome del database                              |
+| `PORT`        | `3000`   | Porta (Render la imposta da solo)              |
+| `PUBLIC_URL`  | –        | Forza l'indirizzo usato nel QR                 |
 
 Test logica squadre/nomi: `npm test`.
 
 ## Pubblicazione su Render
 
-Il file `render.yaml` è già pronto (piano Free, regione Frankfurt): su Render → **New → Blueprint** → scegli il repository → inserisci `ADMIN_PIN` → Deploy.
+`render.yaml` è già pronto (piano Free, regione Frankfurt): su Render → **New → Blueprint** → scegli il
+repository → inserisci `ADMIN_PIN` e `MONGODB_URI` → Deploy.
 
 ## Note
-- I dati stanno in memoria: un riavvio del server azzera risposte e squadre (i telefoni si ri-registrano da soli col nome salvato).
 - Colori modificabili in `public/style.css` (variabili `--ac-*`).
 - Elenco nomi per il riconoscimento del sesso in `lib/gender.js`.

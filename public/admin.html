@@ -74,7 +74,7 @@
           <button id="add" class="blue">➕ Aggiungi e genera codici</button>
         </div>
         <div class="row" style="margin-top:10px">
-          <button id="print" class="secondary">🖨️ Stampa bigliettini</button>
+          <button id="print" class="secondary">📄 PDF bigliettini</button>
           <button id="codes-csv" class="secondary">⬇ CSV codici</button>
         </div>
       </section>
@@ -115,8 +115,10 @@
 
       <section class="card">
         <h3>Azzera</h3>
-        <button id="reset-session" class="secondary" style="width:100%">Nuova sessione (tiene lista e codici)</button>
-        <button id="reset" class="danger" style="width:100%;margin-top:10px">Cancella tutto, anche lista e codici</button>
+        <button id="reset-session" class="secondary" style="width:100%">Nuovo incontro (tiene lista e codici, scollega i telefoni)</button>
+        <button id="reset" class="danger" style="width:100%;margin-top:10px">Cancella lista e codici</button>
+        <button id="clear-archive" class="danger" style="width:100%;margin-top:10px">Cancella archivio risposte</button>
+        <p class="stats" style="margin:10px 0 0" id="store-info"></p>
       </section>
     </div>
 
@@ -124,6 +126,10 @@
       <section class="card">
         <h3>Risposte anonime <span class="badge" id="acount">0</span></h3>
         <div class="list" id="answers" style="max-height:340px"></div>
+      </section>
+      <section class="card">
+        <h3>Archivio risposte <button id="arch-reload" class="small secondary">↻ Aggiorna</button></h3>
+        <div class="list" id="archive" style="max-height:300px"></div>
       </section>
       <section class="card">
         <h3>
@@ -174,7 +180,7 @@
         $('login').classList.add('hidden'); $('app').classList.remove('hidden');
         // Se il server si è riavviato, ricarico la lista salvata in questo browser
         const backup = JSON.parse(ls.get(BACKUP) || '[]');
-        if (r.rosterEmpty && backup.length) {
+        if (r.storage !== 'MongoDB' && r.rosterEmpty && backup.length) {
           send('admin:restoreRoster', { roster: backup }, (x) => x && x.ok && toast(`Lista ripristinata (${x.restored} ragazzi)`));
         }
       });
@@ -195,37 +201,33 @@
       });
     };
     $('codes-csv').onclick = () => (location.href = '/api/codes.csv?pin=' + encodeURIComponent(pin));
-    $('print').onclick = async () => {
+    $('print').onclick = () => {
       if (!S || !S.roster.length) return toast('La lista è vuota', true);
-      const w = window.open('', 'ac-print');
-      const info = await fetch('/api/info').then((r) => r.json());
-      const rows = [...S.roster].sort((a, b) => a.name.localeCompare(b.name, 'it'));
-      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-      const url = esc(info.joinUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''));
-      w.document.write(`<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Codici AC Live</title>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;900&display=swap">
-        <style>
-          body{font-family:Montserrat,system-ui,sans-serif;margin:10mm;color:#0b1b3a}
-          .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:0}
-          .slip{border:1px dashed #999;padding:10px 12px;display:flex;gap:10px;align-items:center;break-inside:avoid;height:30mm}
-          .slip img{width:22mm;height:22mm}
-          .n{font-weight:600;font-size:12px}
-          .c{font-weight:900;font-size:28px;color:#0b3a8c;letter-spacing:.12em}
-          .u{font-size:9px;color:#555}
-          .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
-          @media print{.top button{display:none}}
-        </style></head><body>
-        <div class="top"><b>AC Live · ${rows.length} codici</b><button onclick="print()">🖨️ Stampa</button></div>
-        <div class="grid">${rows.map((r) => `<div class="slip"><img src="${info.qr}"><div><div class="n">${esc(r.name)}</div><div class="c">${esc(r.code)}</div><div class="u">${url}</div></div></div>`).join('')}</div>
-        </body></html>`);
-      w.document.close();
+      window.open('/api/codes.pdf?pin=' + encodeURIComponent(pin), '_blank');
     };
+    async function loadArchive() {
+      const box = $('archive');
+      try {
+        const rounds = await fetch('/api/archive?pin=' + encodeURIComponent(pin)).then((r) => r.json());
+        box.innerHTML = '';
+        if (!rounds.length) return box.appendChild(el('p', 'stats', 'Nessuna risposta salvata.'));
+        rounds.forEach((r) => {
+          const d = el('details'); d.style.borderTop = '1px solid var(--grigio)'; d.style.padding = '8px 0';
+          const sm = el('summary', null, `#${r.round} · ${r.question} (${r.answers.length})`); sm.style.cursor = 'pointer'; sm.style.fontWeight = '700';
+          const ul = el('ul'); r.answers.forEach((t) => ul.appendChild(el('li', null, t)));
+          d.append(sm, ul); box.appendChild(d);
+        });
+      } catch { box.textContent = ''; }
+    }
+    $('arch-reload').onclick = loadArchive;
+    let lastRound = null;
+
     $('search').oninput = () => S && renderPeople(S);
 
     // --- Domanda ---
     document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => send('admin:view', { view: b.dataset.view })));
     $('start').onclick = () => {
-      if (S && S.answers.length && !confirm('Avviare una nuova domanda? Le risposte attuali restano nel CSV ma spariscono dallo schermo.')) return;
+      if (S && S.answers.length && !confirm('Avviare una nuova domanda? Le risposte attuali restano nell\'archivio ma spariscono dallo schermo.')) return;
       send('admin:start', { question: $('q').value });
     };
     $('stop').onclick = () => send('admin:stop');
@@ -240,9 +242,14 @@
     $('clr').onclick = () => confirm('Cancellare le squadre?') && send('admin:clearTeams');
 
     // --- Azzera ---
-    $('reset-session').onclick = () => confirm('Cancellare domande, risposte e squadre? La lista ragazzi e i codici restano.') && send('admin:resetSession');
+    $('reset-session').onclick = () => confirm('Iniziare un nuovo incontro? Domanda e squadre si azzerano e i telefoni vengono scollegati (i ragazzi reinseriscono il codice). Lista, codici e archivio risposte restano.') && send('admin:resetSession');
+    $('clear-archive').onclick = () => {
+      if (!confirm('Cancellare TUTTE le risposte salvate di tutte le domande?')) return;
+      if (prompt('Scrivi CANCELLA per confermare') !== 'CANCELLA') return;
+      send('admin:clearArchive', {}, (r) => r && r.ok && (toast('Archivio cancellato'), loadArchive()));
+    };
     $('reset').onclick = () => {
-      if (!confirm('Cancellare TUTTO, compresi i codici già distribuiti?')) return;
+      if (!confirm('Cancellare la lista ragazzi e i codici già distribuiti? (L\'archivio risposte resta)')) return;
       if (prompt('Scrivi CANCELLA per confermare') !== 'CANCELLA') return;
       ls.del(BACKUP);
       send('admin:resetAll');
@@ -295,6 +302,8 @@
 
     socket.on('state', (s) => {
       S = s;
+      if (lastRound !== s.round) { lastRound = s.round; loadArchive(); }
+      $('store-info').textContent = s.storage === 'MongoDB' ? '💾 Dati salvati su MongoDB' : '⚠️ Nessun database: i dati restano solo in memoria';
       if (s.roster.length) ls.set(BACKUP, JSON.stringify(s.roster.map(({ code, name, gender }) => ({ code, name, gender }))));
 
       document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === s.view));
