@@ -45,6 +45,7 @@ const state = {
   answers: [], // { id, n, text } — ANONIME: non si salva chi ha scritto cosa
   answered: new Set(), // codici che hanno già risposto al round corrente
   teams: null, // array di array di codici
+  teamsOnPhones: false, // se true ogni telefono mostra la propria squadra e i compagni
 };
 let answerSeq = 0;
 let store = null; // inizializzato all'avvio
@@ -56,6 +57,7 @@ function persistMeta() {
     question: state.question,
     round: state.round,
     teams: state.teams,
+    teamsOnPhones: state.teamsOnPhones,
     answered: [...state.answered].sort(), // ordinato: non rivela l'ordine di risposta
   });
 }
@@ -134,6 +136,7 @@ function adminState() {
     answeredCount: state.answered.size,
     storage: store.kind,
     teams: teamsPayload(),
+    teamsOnPhones: state.teamsOnPhones,
   };
 }
 
@@ -149,7 +152,17 @@ function participantState(deviceId) {
     question: state.question,
     round: state.round,
     answered: !!r && state.answered.has(r.code),
-    team: t >= 0 && state.view === 'teams' ? TEAMS[t] : null,
+    team:
+      t >= 0 && (state.teamsOnPhones || state.view === 'teams')
+        ? {
+            ...TEAMS[t],
+            members: state.teams[t]
+              .filter((c) => c !== code)
+              .map((c) => state.roster.get(c)?.name)
+              .filter(Boolean)
+              .sort((a, b) => a.localeCompare(b, 'it')),
+          }
+        : null,
   };
 }
 
@@ -432,7 +445,15 @@ io.on('connection', (socket) => {
     if (!people.length) return { ok: false, error: includeAbsent ? 'La lista è vuota' : 'Nessun ragazzo è ancora entrato' };
     state.teams = makeTeams(people);
   });
-  adminOn('admin:clearTeams', () => { state.teams = null; if (state.view === 'teams') state.view = 'lobby'; });
+  adminOn('admin:clearTeams', () => {
+    state.teams = null;
+    state.teamsOnPhones = false;
+    if (state.view === 'teams') state.view = 'lobby';
+  });
+  adminOn('admin:teamsOnPhones', ({ value }) => {
+    if (value && !state.teams) return { ok: false, error: 'Prima genera le squadre' };
+    state.teamsOnPhones = !!value;
+  });
   adminOn('admin:setGender', ({ code, gender }) => {
     const r = state.roster.get(code);
     if (r && ['M', 'F', '?'].includes(gender)) { r.gender = gender; saveP(r); }
@@ -446,7 +467,7 @@ io.on('connection', (socket) => {
   // Nuovo incontro: tiene lista e codici, scollega i telefoni, azzera domanda e squadre.
   // Le risposte già date restano nell'archivio.
   adminOn('admin:resetSession', () => {
-    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null });
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null, teamsOnPhones: false });
     for (const r of state.roster.values()) {
       if (r.deviceId) kickDevice(r.deviceId, '');
       r.deviceId = null;
@@ -457,7 +478,7 @@ io.on('connection', (socket) => {
 
   // Cancella lista e codici (l'archivio risposte resta)
   adminOn('admin:resetAll', () => {
-    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null });
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null, teamsOnPhones: false });
     state.roster.clear();
     store.clearParticipants();
     io.emit('kicked', '');
@@ -488,6 +509,7 @@ async function main() {
       question: m.question || '',
       round: m.round || 0,
       teams: Array.isArray(m.teams) ? m.teams : null,
+      teamsOnPhones: !!m.teamsOnPhones && Array.isArray(m.teams),
       answered: new Set(m.answered || []),
     });
   }

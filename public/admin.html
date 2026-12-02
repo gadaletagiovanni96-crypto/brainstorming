@@ -108,6 +108,9 @@
           <button id="mk" class="blue">🎲 Genera 6 squadre</button>
           <button id="clr" class="secondary">Cancella</button>
         </div>
+        <div class="row" style="margin-top:10px">
+          <button id="phones" class="secondary">📱 Mostra la squadra sui telefoni</button>
+        </div>
         <label class="chk stats" style="margin-top:10px"><input type="checkbox" id="absent"> Includi anche chi non è ancora entrato</label>
         <p class="stats" style="margin:8px 0 0">Il sesso è stimato dal nome: correggilo cliccando M/F/? nella lista. Chi entra dopo viene messo in automatico nella squadra più adatta.</p>
         <div class="teams" id="teams" style="margin-top:12px"></div>
@@ -240,6 +243,7 @@
       send('admin:makeTeams', { includeAbsent: $('absent').checked });
     };
     $('clr').onclick = () => confirm('Cancellare le squadre?') && send('admin:clearTeams');
+    $('phones').onclick = () => send('admin:teamsOnPhones', { value: !(S && S.teamsOnPhones) });
 
     // --- Azzera ---
     $('reset-session').onclick = () => confirm('Iniziare un nuovo incontro? Domanda e squadre si azzerano e i telefoni vengono scollegati (i ragazzi reinseriscono il codice). Lista, codici e archivio risposte restano.') && send('admin:resetSession');
@@ -329,6 +333,9 @@
       const cnt = (g) => pool.filter((p) => p.gender === g).length;
       $('gstats').textContent = `♀ ${cnt('F')} · ♂ ${cnt('M')} · ? ${cnt('?')}`;
 
+      $('phones').disabled = !s.teams;
+      $('phones').className = s.teamsOnPhones ? 'blue' : 'secondary';
+      $('phones').textContent = s.teamsOnPhones ? '📱 Squadre visibili sui telefoni · Nascondi' : '📱 Mostra la squadra sui telefoni';
       const tbox = $('teams'); tbox.innerHTML = '';
       (s.teams || []).forEach((t) => {
         const c = el('div', 'team'); c.style.background = t.color;
