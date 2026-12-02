@@ -11,6 +11,11 @@ Web app per gli incontri dell'ACR Sant'Achille:
 Le risposte sono **anonime**: il server non salva chi ha scritto cosa (né sul proiettore, né in dashboard,
 né nel database, né nel CSV).
 
+**Filtro risposte inopportune** (`lib/filter.js`, gratuito, nessun servizio esterno): le risposte con
+parolacce, bestemmie o insulti (anche storpiati: `str0nzo`, `c a z z o`, `d1o c4ne`) non vanno sul proiettore
+ma nel riquadro "Da controllare" della dashboard, senza nome. Se l'animatore le **accetta** diventano anonime
+come le altre; se le **rifiuta** compare il nome di chi le ha scritte. Altre parole si aggiungono dalla dashboard.
+
 Ogni codice vale su un solo telefono; dalla dashboard si può "scollegare" (🔓) per usarlo su un altro.
 
 ## Database (MongoDB)

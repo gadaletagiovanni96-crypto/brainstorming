@@ -32,6 +32,18 @@
     .g.\? { background: #eee; color: #777; }
     select { font-family: inherit; font-size: .85rem; padding: 6px; border-radius: 8px; border: 2px solid var(--grigio); max-width: 120px; }
     .list { max-height: 460px; overflow: auto; }
+    .mod { border: 3px solid #f0a500; }
+    .mod.empty { border-color: transparent; }
+    .mod h3 .badge { background: #f0a500; color: #fff; }
+    .mod-item { padding: 10px 0; border-top: 1px solid var(--grigio); }
+    .mod-item p { margin: 0 0 4px; font-weight: 700; word-break: break-word; }
+    .mod-item .meta { font-size: .78rem; color: #6b7a99; font-weight: 600; margin-bottom: 8px; }
+    .mod-item .meta b { color: var(--errore); }
+    .mod-item .row button { flex: 0 1 auto; padding: 8px 14px; font-size: .9rem; }
+    .rej-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--grigio); }
+    .rej-item div { flex: 1; word-break: break-word; }
+    .rej-item .who { font-weight: 800; color: var(--errore); }
+    .rej-item .meta { font-size: .75rem; color: #6b7a99; }
     .ans { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--grigio); }
     .ans p { margin: 0; flex: 1; word-break: break-word; }
     .ans small { color: #6b7a99; font-weight: 700; display: block; }
@@ -103,6 +115,13 @@
       </section>
 
       <section class="card">
+        <h3>Filtro parole <span class="stats" id="words-count"></span></h3>
+        <p class="stats" style="margin:0 0 8px">Il filtro conosce già parolacce, bestemmie e insulti comuni (anche scritti storpiati). Qui puoi aggiungere altre parole o soprannomi da bloccare, uno per riga.</p>
+        <textarea id="words" placeholder="es. un soprannome offensivo"></textarea>
+        <div class="row" style="margin-top:10px"><button id="save-words" class="secondary">💾 Salva parole</button></div>
+      </section>
+
+      <section class="card">
         <h3>3 · Squadre <span class="stats" id="gstats"></span></h3>
         <div class="row">
           <button id="mk" class="blue">🎲 Genera 6 squadre</button>
@@ -126,6 +145,11 @@
     </div>
 
     <div class="col">
+      <section class="card mod empty" id="mod-card">
+        <h3>⚠️ Da controllare <span class="badge" id="pcount-mod">0</span></h3>
+        <p class="stats" style="margin:0 0 6px">Risposte segnalate dal filtro: non vanno sul proiettore finché non le accetti. Se le <b>accetti</b> diventano anonime; se le <b>rifiuti</b> vedi chi le ha scritte.</p>
+        <div id="pending"></div>
+      </section>
       <section class="card">
         <h3>Risposte anonime <span class="badge" id="acount">0</span></h3>
         <div class="list" id="answers" style="max-height:340px"></div>
@@ -133,6 +157,11 @@
       <section class="card">
         <h3>Archivio risposte <button id="arch-reload" class="small secondary">↻ Aggiorna</button></h3>
         <div class="list" id="archive" style="max-height:300px"></div>
+      </section>
+      <section class="card">
+        <h3>❌ Risposte rifiutate <span class="badge" id="rcount">0</span></h3>
+        <p class="stats" style="margin:0 0 6px">Solo qui compare chi ha scritto la risposta.</p>
+        <div class="list" id="rejected" style="max-height:260px"></div>
       </section>
       <section class="card">
         <h3>
@@ -208,6 +237,45 @@
       if (!S || !S.roster.length) return toast('La lista è vuota', true);
       window.open('/api/codes.pdf?pin=' + encodeURIComponent(pin), '_blank');
     };
+    $('save-words').onclick = () => send('admin:setWords', { text: $('words').value }, (r) => r && r.ok && toast(`Filtro aggiornato (${r.count} parole aggiunte)`));
+    let wordsLoaded = false;
+
+    let lastPending = null;
+    function renderModeration(s) {
+      if (lastPending !== null && s.pending.length > lastPending) toast('⚠️ Nuova risposta da controllare');
+      lastPending = s.pending.length;
+      document.title = (s.pending.length ? `(${s.pending.length}) ` : '') + 'ACR Sant’Achille – Dashboard';
+      $('pcount-mod').textContent = s.pending.length;
+      $('mod-card').classList.toggle('empty', !s.pending.length);
+      const box = $('pending'); box.innerHTML = '';
+      if (!s.pending.length) box.appendChild(el('p', 'stats', 'Nessuna risposta da controllare 👍'));
+      s.pending.forEach((m) => {
+        const it = el('div', 'mod-item');
+        it.appendChild(el('p', null, m.text));
+        const meta = el('div', 'meta'); meta.append('Parole sospette: ', el('b', null, m.matches.join(', ')));
+        if (m.round !== s.round) meta.append(` · domanda #${m.round}: ${m.question}`);
+        const row = el('div', 'row');
+        const ok = el('button', 'blue', '✅ Accetta'); ok.title = 'Va sul proiettore, anonima';
+        ok.onclick = () => send('admin:accept', { id: m.id });
+        const no = el('button', 'danger', '❌ Rifiuta'); no.title = 'Non va sul proiettore e vedi chi l\'ha scritta';
+        no.onclick = () => confirm('Rifiutare la risposta? Vedrai il nome di chi l\'ha scritta.') && send('admin:reject', { id: m.id });
+        row.append(ok, no);
+        it.append(meta, row); box.appendChild(it);
+      });
+
+      const rbox = $('rejected'); rbox.innerHTML = '';
+      $('rcount').textContent = s.rejected.length;
+      if (!s.rejected.length) rbox.appendChild(el('p', 'stats', 'Nessuna risposta rifiutata.'));
+      s.rejected.forEach((m) => {
+        const it = el('div', 'rej-item');
+        const d = el('div');
+        d.append(el('div', 'who', m.name), el('div', null, m.text), el('div', 'meta', `#${m.round} · ${m.question}`));
+        const del = el('button', 'small secondary', '🗑'); del.title = 'Elimina (dimentica il nome)';
+        del.onclick = () => confirm('Eliminare definitivamente questa risposta rifiutata?') && send('admin:forgetRejected', { id: m.id });
+        it.append(d, del); rbox.appendChild(it);
+      });
+    }
+
     async function loadArchive() {
       const box = $('archive');
       try {
@@ -248,7 +316,7 @@
     // --- Azzera ---
     $('reset-session').onclick = () => confirm('Iniziare un nuovo incontro? Domanda e squadre si azzerano e i telefoni vengono scollegati (i ragazzi reinseriscono il codice). Lista, codici e archivio risposte restano.') && send('admin:resetSession');
     $('clear-archive').onclick = () => {
-      if (!confirm('Cancellare TUTTE le risposte salvate di tutte le domande?')) return;
+      if (!confirm('Cancellare TUTTE le risposte salvate di tutte le domande, comprese quelle da controllare e rifiutate?')) return;
       if (prompt('Scrivi CANCELLA per confermare') !== 'CANCELLA') return;
       send('admin:clearArchive', {}, (r) => r && r.ok && (toast('Archivio cancellato'), loadArchive()));
     };
@@ -307,6 +375,9 @@
     socket.on('state', (s) => {
       S = s;
       if (lastRound !== s.round) { lastRound = s.round; loadArchive(); }
+      renderModeration(s);
+      if (!wordsLoaded) { $('words').value = (s.customWords || []).join('\n'); wordsLoaded = true; }
+      $('words-count').textContent = s.customWords && s.customWords.length ? `${s.customWords.length} aggiunte` : '';
       $('store-info').textContent = s.storage === 'MongoDB' ? '💾 Dati salvati su MongoDB' : '⚠️ Nessun database: i dati restano solo in memoria';
       if (s.roster.length) ls.set(BACKUP, JSON.stringify(s.roster.map(({ code, name, gender }) => ({ code, name, gender }))));
 

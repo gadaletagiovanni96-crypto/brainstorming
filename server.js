@@ -19,6 +19,7 @@ const { guessGender } = require('./lib/gender');
 const { TEAMS, makeTeams, bestTeamFor } = require('./lib/teams');
 const { createStore } = require('./lib/store');
 const { codesPdf } = require('./lib/pdf');
+const { checkText } = require('./lib/filter');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_PIN = process.env.ADMIN_PIN || 'ac2026';
@@ -49,7 +50,12 @@ const state = {
   answered: new Set(), // codici che hanno già risposto al round corrente
   teams: null, // array di array di codici
   teamsOnPhones: false, // se true ogni telefono mostra la propria squadra e i compagni
+  // Moderazione: le risposte segnalate dal filtro NON vanno sul proiettore finché un animatore
+  // non le accetta. Solo per queste si tiene il collegamento con chi le ha scritte.
+  moderation: new Map(), // id -> { _id, round, question, text, code, name, matches, status }
+  customWords: [], // parole da bloccare aggiunte dalla dashboard
 };
+const MAX_CUSTOM_WORDS = 300;
 let answerSeq = 0;
 let store = null; // inizializzato all'avvio
 
@@ -61,6 +67,7 @@ function persistMeta() {
     round: state.round,
     teams: state.teams,
     teamsOnPhones: state.teamsOnPhones,
+    customWords: state.customWords,
     answered: [...state.answered].sort(), // ordinato: non rivela l'ordine di risposta
   });
 }
@@ -95,6 +102,13 @@ function parseLine(line) {
   const name = clean(m ? m[1] : line, MAX_NAME);
   const g = m ? (m[2] || m[3]).toUpperCase() : null;
   return name.length >= 2 ? { name, gender: g || guessGender(name) } : null;
+}
+
+// Pubblica una risposta anonima (sul proiettore se è del round in corso, e nell'archivio)
+function publishAnswer(text, round, question) {
+  const a = { id: crypto.randomUUID(), n: ++answerSeq, text };
+  if (round === state.round) state.answers.push(a);
+  store.insertAnswer({ _id: a.id, round, question, n: a.n, text });
 }
 
 function teamIndexOf(code) {
@@ -142,6 +156,15 @@ function adminState() {
     storage: store.kind,
     teams: teamsPayload(),
     teamsOnPhones: state.teamsOnPhones,
+    customWords: state.customWords,
+    // in attesa: SENZA nome (si vede solo se la risposta viene rifiutata)
+    pending: [...state.moderation.values()]
+      .filter((m) => m.status === 'pending')
+      .map((m) => ({ id: m._id, text: m.text, matches: m.matches, round: m.round, question: m.question })),
+    rejected: [...state.moderation.values()]
+      .filter((m) => m.status === 'rejected')
+      .sort((a, b) => b.decidedAt - a.decidedAt)
+      .map((m) => ({ id: m._id, text: m.text, name: m.name, round: m.round, question: m.question })),
   };
 }
 
@@ -352,9 +375,24 @@ io.on('connection', (socket) => {
     const t = clean(text, MAX_ANSWER);
     if (!t) return reply({ ok: false, error: 'La risposta è vuota' });
     state.answered.add(code);
-    const a = { id: crypto.randomUUID(), n: ++answerSeq, text: t };
-    state.answers.push(a);
-    store.insertAnswer({ _id: a.id, round: state.round, question: state.question, n: a.n, text: a.text });
+    const check = checkText(t, state.customWords);
+    if (check.flagged) {
+      // risposta sospetta: va in attesa, non sul proiettore
+      const m = {
+        _id: crypto.randomUUID(),
+        round: state.round,
+        question: state.question,
+        text: t,
+        code,
+        name: r.name,
+        matches: check.matches,
+        status: 'pending',
+      };
+      state.moderation.set(m._id, m);
+      store.saveModeration(m);
+    } else {
+      publishAnswer(t, state.round, state.question);
+    }
     reply({ ok: true });
     broadcast();
   });
@@ -437,6 +475,37 @@ io.on('connection', (socket) => {
     if (state.teams) state.teams = state.teams.map((t) => t.filter((c) => c !== code));
   });
 
+  // --- Moderazione ---
+  adminOn('admin:accept', ({ id }) => {
+    const m = state.moderation.get(id);
+    if (!m || m.status !== 'pending') return;
+    // diventa una risposta normale e ANONIMA: il collegamento col ragazzo viene cancellato
+    publishAnswer(m.text, m.round, m.question);
+    state.moderation.delete(id);
+    store.deleteModeration(id);
+  });
+
+  adminOn('admin:reject', ({ id }) => {
+    const m = state.moderation.get(id);
+    if (!m || m.status !== 'pending') return;
+    m.status = 'rejected';
+    m.decidedAt = Date.now();
+    store.saveModeration(m);
+  });
+
+  adminOn('admin:forgetRejected', ({ id }) => {
+    const m = state.moderation.get(id);
+    if (!m || m.status !== 'rejected') return;
+    state.moderation.delete(id);
+    store.deleteModeration(id);
+  });
+
+  adminOn('admin:setWords', ({ text }) => {
+    const words = [...new Set(String(text || '').split(/[\n,;]+/).map((w) => clean(w, 40).toLowerCase()).filter((w) => w.length >= 2))];
+    state.customWords = words.slice(0, MAX_CUSTOM_WORDS);
+    return { ok: true, count: state.customWords.length };
+  });
+
   adminOn('admin:start', ({ question }) => {
     const q = clean(question, 300);
     if (!q) return { ok: false, error: 'Scrivi una domanda' };
@@ -503,6 +572,8 @@ io.on('connection', (socket) => {
   socket.on('admin:clearArchive', async (payload, ack) => {
     if (!socket.data.admin) return ack && ack({ ok: false, error: 'Non autorizzato' });
     await store.clearArchive();
+    await store.clearModeration();
+    state.moderation.clear();
     state.answers = [];
     ack && ack({ ok: true });
     broadcast();
@@ -530,10 +601,12 @@ async function main() {
       round: m.round || 0,
       teams: Array.isArray(m.teams) ? m.teams : null,
       teamsOnPhones: !!m.teamsOnPhones && Array.isArray(m.teams),
+      customWords: Array.isArray(m.customWords) ? m.customWords : [],
       answered: new Set(m.answered || []),
     });
   }
   state.answers = saved.answers.map((a) => ({ id: a._id, n: a.n, text: a.text }));
+  for (const m of saved.moderation || []) state.moderation.set(m._id, m);
   answerSeq = state.answers.reduce((mx, a) => Math.max(mx, a.n || 0), 0);
   server.listen(PORT, () => {
     console.log(`\n  Archivio: ${store.kind}  (${state.roster.size} ragazzi in lista)`);
