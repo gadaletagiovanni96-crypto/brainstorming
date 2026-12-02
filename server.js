@@ -29,7 +29,10 @@ const MAX_ROSTER = 1000;
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+// ping più frequenti: il server si accorge in ~15 secondi di un telefono che ha chiuso la pagina
+const io = new Server(server, { pingInterval: 8000, pingTimeout: 7000 });
+// chi va offline resta sul proiettore ancora per questo tempo (es. schermo bloccato un attimo)
+const OFFLINE_GRACE_MS = 30000;
 
 // ---------------------------------------------------------------------------
 // Stato. Tenuto in memoria per velocità e salvato su MongoDB (se MONGODB_URI è
@@ -116,7 +119,9 @@ function publicState() {
     view: state.view,
     question: state.question,
     round: state.round,
-    participants: joined().map((p) => ({ id: p.code, name: p.name })),
+    participants: visibleOnDisplay().map((p) => ({ id: p.code, name: p.name })),
+    // denominatore "risposte / presenti": chi è collegato + chi ha già risposto (solo un numero, resta anonimo)
+    expected: new Set([...visibleOnDisplay().map((p) => p.code), ...state.answered]).size,
     answers: state.answers.map((a) => ({ id: a.id, text: a.text })),
     teams: state.view === 'teams' ? teamsPayload() : null,
   };
@@ -184,7 +189,18 @@ function broadcast() {
 function updateOnline() {
   const online = new Set();
   for (const [, s] of io.of('/').sockets) if (s.data.deviceId) online.add(s.data.deviceId);
-  for (const r of state.roster.values()) r.online = !!r.deviceId && online.has(r.deviceId);
+  const now = Date.now();
+  for (const r of state.roster.values()) {
+    const isOn = !!r.deviceId && online.has(r.deviceId);
+    if (r.online && !isOn) r.offlineSince = now;
+    r.online = isOn;
+  }
+}
+
+// Sul proiettore: solo chi è collegato (o è offline da meno di OFFLINE_GRACE_MS)
+function visibleOnDisplay() {
+  const now = Date.now();
+  return joined().filter((r) => r.online || (r.offlineSince && now - r.offlineSince < OFFLINE_GRACE_MS));
 }
 
 function kickDevice(deviceId, reason) {
@@ -492,7 +508,11 @@ io.on('connection', (socket) => {
     broadcast();
   });
 
-  socket.on('disconnect', () => broadcast());
+  socket.on('disconnect', () => {
+    broadcast();
+    // allo scadere dell'attesa il nome sparisce dal proiettore
+    setTimeout(broadcast, OFFLINE_GRACE_MS + 500);
+  });
 });
 
 async function main() {

@@ -100,7 +100,7 @@
 
       const n = s.participants.length;
       $('count').innerHTML = s.view === 'answers'
-        ? `<b>${s.answers.length}</b> / ${n} risposte`
+        ? `<b>${s.answers.length}</b> / ${s.expected} risposte`
         : `<b>${n}</b> ${n === 1 ? 'partecipante' : 'partecipanti'}`;
 
       // Lobby: nomi (aggiornamento incrementale così solo i nuovi "saltano")
