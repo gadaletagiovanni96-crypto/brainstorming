@@ -1,6 +1,7 @@
 const path = require('path');
 const os = require('os');
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { Server } = require('socket.io');
@@ -10,29 +11,30 @@ const { TEAMS, makeTeams, bestTeamFor } = require('./lib/teams');
 const PORT = process.env.PORT || 3000;
 const ADMIN_PIN = process.env.ADMIN_PIN || 'ac2026';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
-const MAX_NAME = 30;
+const MAX_NAME = 40;
 const MAX_ANSWER = 280;
+const MAX_ROSTER = 1000;
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
 // ---------------------------------------------------------------------------
-// Stato (in memoria: si azzera al riavvio del server)
+// Stato (in memoria). La lista ragazzi ha una copia di sicurezza nel browser
+// della dashboard, che la ricarica da sola se il server si riavvia.
 // ---------------------------------------------------------------------------
 const state = {
   phase: 'lobby', // lobby | question | closed
-  view: 'lobby', // cosa mostra il proiettore: lobby | answers | teams
+  view: 'lobby', // lobby | answers | teams
   question: '',
   round: 0,
   showNames: true,
-  participants: new Map(), // deviceId -> { id, name, gender, online, joinedAt }
-  answers: [], // { id, deviceId, name, text, ts }
-  answered: new Set(), // deviceId che hanno già risposto al round corrente
-  teams: null, // array di array di deviceId
-  history: [], // { round, question, answers }
+  roster: new Map(), // code -> { code, name, gender, deviceId, online, joinedAt }
+  answers: [], // { id, code, name, text, ts }
+  answered: new Set(), // codici che hanno già risposto al round corrente
+  teams: null, // array di array di codici
+  history: [],
 };
-
 let answerSeq = 0;
 
 const clean = (s, max) =>
@@ -41,12 +43,34 @@ const clean = (s, max) =>
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
-
 const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9-]{8,64}$/.test(id);
+const normCode = (c) => String(c || '').replace(/\D/g, '').slice(0, 8);
 
-function teamIndexOf(deviceId) {
+const joined = () => [...state.roster.values()].filter((r) => r.deviceId);
+const codeOfDevice = (deviceId) => {
+  for (const r of state.roster.values()) if (r.deviceId === deviceId) return r.code;
+  return null;
+};
+
+function newCode() {
+  for (let i = 0; i < 10000; i++) {
+    const c = String(crypto.randomInt(1000, 10000));
+    if (!state.roster.has(c)) return c;
+  }
+  throw new Error('Codici esauriti');
+}
+
+// Formati accettati: "Mario Rossi", "Mario Rossi; M", "Andrea Bianchi, F", "Andrea (F)", "Andrea<TAB>F"
+function parseLine(line) {
+  const m = line.match(/^(.*?)\s*(?:[;,\t|]\s*\(?([MFmf])\)?|\(([MFmf])\))\s*$/);
+  const name = clean(m ? m[1] : line, MAX_NAME);
+  const g = m ? (m[2] || m[3]).toUpperCase() : null;
+  return name.length >= 2 ? { name, gender: g || guessGender(name) } : null;
+}
+
+function teamIndexOf(code) {
   if (!state.teams) return -1;
-  return state.teams.findIndex((t) => t.includes(deviceId));
+  return state.teams.findIndex((t) => t.includes(code));
 }
 
 function teamsPayload() {
@@ -54,9 +78,9 @@ function teamsPayload() {
   return state.teams.map((members, i) => ({
     ...TEAMS[i],
     members: members
-      .map((id) => state.participants.get(id))
+      .map((c) => state.roster.get(c))
       .filter(Boolean)
-      .map((p) => ({ id: p.id, name: p.name, gender: p.gender })),
+      .map((p) => ({ code: p.code, name: p.name, gender: p.gender })),
   }));
 }
 
@@ -67,12 +91,8 @@ function publicState() {
     question: state.question,
     round: state.round,
     showNames: state.showNames,
-    participants: [...state.participants.values()].map((p) => ({ id: p.id, name: p.name })),
-    answers: state.answers.map((a) => ({
-      id: a.id,
-      text: a.text,
-      name: state.showNames ? a.name : null,
-    })),
+    participants: joined().map((p) => ({ id: p.code, name: p.name })),
+    answers: state.answers.map((a) => ({ id: a.id, text: a.text, name: state.showNames ? a.name : null })),
     teams: state.view === 'teams' ? teamsPayload() : null,
   };
 }
@@ -80,37 +100,42 @@ function publicState() {
 function adminState() {
   return {
     ...publicState(),
-    participants: [...state.participants.values()].map((p) => ({
-      ...p,
-      answered: state.answered.has(p.id),
-      team: teamIndexOf(p.id),
+    roster: [...state.roster.values()].map((r) => ({
+      code: r.code,
+      name: r.name,
+      gender: r.gender,
+      joined: !!r.deviceId,
+      online: r.online,
+      answered: state.answered.has(r.code),
+      team: teamIndexOf(r.code),
     })),
     answers: state.answers,
     teams: teamsPayload(),
-    historyCount: state.history.length,
   };
 }
 
 function participantState(deviceId) {
-  const p = state.participants.get(deviceId);
-  const t = teamIndexOf(deviceId);
+  const code = codeOfDevice(deviceId);
+  const r = code && state.roster.get(code);
+  const t = code ? teamIndexOf(code) : -1;
   return {
-    registered: !!p,
-    name: p ? p.name : null,
+    registered: !!r,
+    name: r ? r.name : null,
+    code: r ? r.code : null,
     phase: state.phase,
     question: state.question,
     round: state.round,
-    answered: state.answered.has(deviceId),
+    answered: !!r && state.answered.has(r.code),
     team: t >= 0 && state.view === 'teams' ? TEAMS[t] : null,
   };
 }
 
 let broadcastTimer = null;
 function broadcast() {
-  // piccolo debounce per non inondare i client quando arrivano molte risposte insieme
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
+    updateOnline();
     io.to('display').emit('state', publicState());
     io.to('admin').emit('state', adminState());
     for (const [, socket] of io.of('/').sockets) {
@@ -122,7 +147,30 @@ function broadcast() {
 function updateOnline() {
   const online = new Set();
   for (const [, s] of io.of('/').sockets) if (s.data.deviceId) online.add(s.data.deviceId);
-  for (const p of state.participants.values()) p.online = online.has(p.id);
+  for (const r of state.roster.values()) r.online = !!r.deviceId && online.has(r.deviceId);
+}
+
+function kickDevice(deviceId, reason) {
+  for (const [, s] of io.of('/').sockets) if (s.data.deviceId === deviceId) s.emit('kicked', reason || '');
+}
+
+// Collega un dispositivo a un codice. Ritorna { ok } o { ok:false, error }.
+function claim(deviceId, rawCode) {
+  const code = normCode(rawCode);
+  const r = state.roster.get(code);
+  if (!r) return { ok: false, error: 'Codice non valido. Controlla il numero che ti hanno dato.' };
+  if (r.deviceId && r.deviceId !== deviceId) return { ok: false, error: 'Questo codice è già stato usato su un altro telefono. Chiedi agli animatori.' };
+  const prev = codeOfDevice(deviceId);
+  if (prev && prev !== code) return { ok: false, error: 'Questo telefono è già collegato a un altro codice.' };
+  if (!r.deviceId) {
+    r.deviceId = deviceId;
+    r.joinedAt = Date.now();
+    if (state.teams && teamIndexOf(code) < 0) {
+      const idx = bestTeamFor(r.gender, state.teams, (c) => state.roster.get(c)?.gender);
+      state.teams[idx].push(code);
+    }
+  }
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -130,9 +178,7 @@ function updateOnline() {
 // ---------------------------------------------------------------------------
 function lanIp() {
   for (const list of Object.values(os.networkInterfaces())) {
-    for (const i of list || []) {
-      if (i.family === 'IPv4' && !i.internal) return i.address;
-    }
+    for (const i of list || []) if (i.family === 'IPv4' && !i.internal) return i.address;
   }
   return 'localhost';
 }
@@ -141,16 +187,12 @@ function baseUrl(req) {
   if (PUBLIC_URL) return PUBLIC_URL;
   const host = req.get('host') || `localhost:${PORT}`;
   const proto = (req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0];
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(host)) {
-    // In locale il QR deve puntare all'IP della rete, non a "localhost"
-    return `http://${lanIp()}:${PORT}`;
-  }
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(host)) return `http://${lanIp()}:${PORT}`;
   return `${proto}://${host}`;
 }
 
 app.set('trust proxy', true);
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
-
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'join.html')));
 app.get('/healthz', (req, res) => res.send('ok'));
 
@@ -165,65 +207,71 @@ app.get('/api/info', async (req, res) => {
   res.json({ joinUrl, qr });
 });
 
+const csv = (res, filename, rows) => {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send('﻿' + rows.map((r) => r.map(esc).join(';')).join('\n'));
+};
+
 app.get('/api/export.csv', (req, res) => {
   if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
   const rounds = [...state.history];
   if (state.answers.length) rounds.push({ round: state.round, question: state.question, answers: state.answers });
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = ['round;domanda;nome;risposta;ora'];
-  for (const r of rounds) {
-    for (const a of r.answers) {
-      lines.push([r.round, r.question, a.name, a.text, new Date(a.ts).toLocaleTimeString('it-IT')].map(esc).join(';'));
-    }
-  }
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="risposte.csv"');
-  res.send('﻿' + lines.join('\n'));
+  const rows = [['round', 'domanda', 'nome', 'risposta', 'ora']];
+  for (const r of rounds)
+    for (const a of r.answers) rows.push([r.round, r.question, a.name, a.text, new Date(a.ts).toLocaleTimeString('it-IT')]);
+  csv(res, 'risposte.csv', rows);
+});
+
+app.get('/api/codes.csv', (req, res) => {
+  if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
+  const rows = [['nome', 'codice', 'sesso']];
+  [...state.roster.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, 'it'))
+    .forEach((r) => rows.push([r.name, r.code, r.gender]));
+  csv(res, 'codici-ragazzi.csv', rows);
 });
 
 // ---------------------------------------------------------------------------
 // Socket.io
 // ---------------------------------------------------------------------------
 io.on('connection', (socket) => {
-  // --- Proiettore (sola lettura) ---
   socket.on('display:hello', () => {
     socket.join('display');
     socket.emit('state', publicState());
   });
 
-  // --- Partecipanti (smartphone) ---
-  socket.on('join:hello', ({ deviceId, name } = {}) => {
+  // --- Telefoni ---
+  socket.on('join:hello', ({ deviceId, code } = {}) => {
     if (!validId(deviceId)) return;
     socket.data.deviceId = deviceId;
-    // Se il server si è riavviato, il telefono si ri-registra da solo con il nome salvato
-    if (!state.participants.has(deviceId) && name) registerParticipant(deviceId, name);
-    updateOnline();
+    // dopo un riavvio del server il telefono si ricollega da solo col codice salvato
+    if (code && !codeOfDevice(deviceId)) claim(deviceId, code);
     socket.emit('me', participantState(deviceId));
     broadcast();
   });
 
-  socket.on('join:register', ({ deviceId, name } = {}, ack) => {
+  socket.on('join:code', ({ deviceId, code } = {}, ack) => {
     if (!validId(deviceId)) return ack && ack({ ok: false, error: 'Dispositivo non valido' });
-    const n = clean(name, MAX_NAME);
-    if (n.length < 2) return ack && ack({ ok: false, error: 'Scrivi il tuo nome' });
     socket.data.deviceId = deviceId;
-    registerParticipant(deviceId, n);
-    updateOnline();
-    ack && ack({ ok: true });
+    const r = claim(deviceId, code);
+    ack && ack(r.ok ? { ok: true, code: normCode(code) } : r);
     broadcast();
   });
 
   socket.on('join:answer', ({ deviceId, text } = {}, ack) => {
     const reply = (r) => ack && ack(r);
     if (!validId(deviceId) || deviceId !== socket.data.deviceId) return reply({ ok: false, error: 'Dispositivo non valido' });
-    const p = state.participants.get(deviceId);
-    if (!p) return reply({ ok: false, error: 'Prima inserisci il tuo nome' });
+    const code = codeOfDevice(deviceId);
+    const r = code && state.roster.get(code);
+    if (!r) return reply({ ok: false, error: 'Prima inserisci il tuo codice' });
     if (state.phase !== 'question') return reply({ ok: false, error: 'Le risposte non sono aperte' });
-    if (state.answered.has(deviceId)) return reply({ ok: false, error: 'Hai già risposto' });
+    if (state.answered.has(code)) return reply({ ok: false, error: 'Hai già risposto' });
     const t = clean(text, MAX_ANSWER);
     if (!t) return reply({ ok: false, error: 'La risposta è vuota' });
-    state.answered.add(deviceId);
-    state.answers.push({ id: ++answerSeq, deviceId, name: p.name, text: t, ts: Date.now() });
+    state.answered.add(code);
+    state.answers.push({ id: ++answerSeq, code, name: r.name, text: t, ts: Date.now() });
     reply({ ok: true });
     broadcast();
   });
@@ -233,7 +281,7 @@ io.on('connection', (socket) => {
     if (pin !== ADMIN_PIN) return ack && ack({ ok: false });
     socket.join('admin');
     socket.data.admin = true;
-    ack && ack({ ok: true });
+    ack && ack({ ok: true, rosterEmpty: state.roster.size === 0 });
     updateOnline();
     socket.emit('state', adminState());
   });
@@ -241,15 +289,71 @@ io.on('connection', (socket) => {
   const adminOn = (event, fn) =>
     socket.on(event, (payload = {}, ack) => {
       if (!socket.data.admin) return ack && ack({ ok: false, error: 'Non autorizzato' });
-      const res = fn(payload) || { ok: true };
+      const res = fn(payload || {}) || { ok: true };
       ack && ack(res);
       broadcast();
     });
 
+  adminOn('admin:addRoster', ({ text }) => {
+    const existing = new Set([...state.roster.values()].map((r) => r.name.toLowerCase()));
+    let added = 0;
+    let skipped = 0;
+    for (const line of String(text || '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const p = parseLine(line);
+      if (!p || existing.has(p.name.toLowerCase())) { skipped++; continue; }
+      if (state.roster.size >= MAX_ROSTER) return { ok: false, error: `Massimo ${MAX_ROSTER} ragazzi` };
+      const code = newCode();
+      state.roster.set(code, { code, name: p.name, gender: p.gender, deviceId: null, online: false, joinedAt: null });
+      existing.add(p.name.toLowerCase());
+      added++;
+    }
+    return { ok: true, added, skipped };
+  });
+
+  // Ripristino dopo riavvio del server (copia salvata nel browser della dashboard)
+  adminOn('admin:restoreRoster', ({ roster }) => {
+    if (state.roster.size > 0 || !Array.isArray(roster)) return { ok: false };
+    for (const r of roster.slice(0, MAX_ROSTER)) {
+      const code = normCode(r.code);
+      const name = clean(r.name, MAX_NAME);
+      if (code.length < 4 || name.length < 2 || state.roster.has(code)) continue;
+      const gender = ['M', 'F', '?'].includes(r.gender) ? r.gender : guessGender(name);
+      state.roster.set(code, { code, name, gender, deviceId: null, online: false, joinedAt: null });
+    }
+    io.emit('rehello'); // i telefoni rimandano il loro codice
+    return { ok: true, restored: state.roster.size };
+  });
+
+  adminOn('admin:rename', ({ code, name }) => {
+    const r = state.roster.get(code);
+    const n = clean(name, MAX_NAME);
+    if (r && n.length >= 2) r.name = n;
+  });
+
+  adminOn('admin:release', ({ code }) => {
+    // scollega il telefono dal codice (es. ragazzo che ha cambiato telefono)
+    const r = state.roster.get(code);
+    if (!r || !r.deviceId) return;
+    kickDevice(r.deviceId, 'Il tuo codice è stato scollegato. Reinseriscilo.');
+    r.deviceId = null;
+  });
+
+  adminOn('admin:removeRoster', ({ code }) => {
+    const r = state.roster.get(code);
+    if (!r) return;
+    if (r.deviceId) kickDevice(r.deviceId, 'Sei stato rimosso dalla lista.');
+    state.roster.delete(code);
+    state.answered.delete(code);
+    state.answers = state.answers.filter((a) => a.code !== code);
+    if (state.teams) state.teams = state.teams.map((t) => t.filter((c) => c !== code));
+  });
+
   adminOn('admin:start', ({ question }) => {
     const q = clean(question, 300);
     if (!q) return { ok: false, error: 'Scrivi una domanda' };
-    archiveRound();
+    if (state.question && state.answers.length)
+      state.history.push({ round: state.round, question: state.question, answers: state.answers });
     state.round++;
     state.question = q;
     state.answers = [];
@@ -258,108 +362,46 @@ io.on('connection', (socket) => {
     state.view = 'answers';
   });
 
-  adminOn('admin:stop', () => {
-    if (state.phase === 'question') state.phase = 'closed';
+  adminOn('admin:stop', () => { if (state.phase === 'question') state.phase = 'closed'; });
+  adminOn('admin:reopen', () => { if (state.question) state.phase = 'question'; });
+  adminOn('admin:view', ({ view }) => { if (['lobby', 'answers', 'teams'].includes(view)) state.view = view; });
+  adminOn('admin:showNames', ({ value }) => { state.showNames = !!value; });
+  adminOn('admin:deleteAnswer', ({ id }) => { state.answers = state.answers.filter((x) => x.id !== id); });
+  adminOn('admin:allowAgain', ({ code }) => {
+    state.answered.delete(code);
+    state.answers = state.answers.filter((x) => x.code !== code);
   });
 
-  adminOn('admin:reopen', () => {
-    if (state.question) state.phase = 'question';
-  });
-
-  adminOn('admin:view', ({ view }) => {
-    if (['lobby', 'answers', 'teams'].includes(view)) state.view = view;
-  });
-
-  adminOn('admin:showNames', ({ value }) => {
-    state.showNames = !!value;
-  });
-
-  adminOn('admin:deleteAnswer', ({ id }) => {
-    const a = state.answers.find((x) => x.id === id);
-    if (!a) return;
-    state.answers = state.answers.filter((x) => x.id !== id);
-  });
-
-  adminOn('admin:allowAgain', ({ id }) => {
-    // permette a un dispositivo di rispondere di nuovo (cancella la sua risposta)
-    state.answered.delete(id);
-    state.answers = state.answers.filter((x) => x.deviceId !== id);
-  });
-
-  adminOn('admin:makeTeams', () => {
-    const people = [...state.participants.values()];
-    if (!people.length) return { ok: false, error: 'Nessun partecipante' };
+  adminOn('admin:makeTeams', ({ includeAbsent }) => {
+    const people = (includeAbsent ? [...state.roster.values()] : joined()).map((r) => ({ id: r.code, gender: r.gender }));
+    if (!people.length) return { ok: false, error: includeAbsent ? 'La lista è vuota' : 'Nessun ragazzo è ancora entrato' };
     state.teams = makeTeams(people);
   });
-
-  adminOn('admin:clearTeams', () => {
-    state.teams = null;
-    if (state.view === 'teams') state.view = 'lobby';
+  adminOn('admin:clearTeams', () => { state.teams = null; if (state.view === 'teams') state.view = 'lobby'; });
+  adminOn('admin:setGender', ({ code, gender }) => {
+    const r = state.roster.get(code);
+    if (r && ['M', 'F', '?'].includes(gender)) r.gender = gender;
+  });
+  adminOn('admin:moveTeam', ({ code, team }) => {
+    if (!state.teams || !state.roster.has(code)) return;
+    state.teams = state.teams.map((t) => t.filter((c) => c !== code));
+    if (team >= 0 && team < state.teams.length) state.teams[team].push(code);
   });
 
-  adminOn('admin:setGender', ({ id, gender }) => {
-    const p = state.participants.get(id);
-    if (p && ['M', 'F', '?'].includes(gender)) p.gender = gender;
+  // Nuova sessione: tiene la lista ragazzi e i codici, azzera il resto
+  adminOn('admin:resetSession', () => {
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', round: 0, answers: [], answered: new Set(), teams: null, history: [] });
   });
 
-  adminOn('admin:moveTeam', ({ id, team }) => {
-    if (!state.teams || !state.participants.has(id)) return;
-    state.teams = state.teams.map((t) => t.filter((x) => x !== id));
-    if (team >= 0 && team < state.teams.length) state.teams[team].push(id);
-  });
-
-  adminOn('admin:remove', ({ id }) => {
-    state.participants.delete(id);
-    state.answered.delete(id);
-    state.answers = state.answers.filter((x) => x.deviceId !== id);
-    if (state.teams) state.teams = state.teams.map((t) => t.filter((x) => x !== id));
-    for (const [, s] of io.of('/').sockets) if (s.data.deviceId === id) s.emit('kicked');
-  });
-
+  // Cancella anche la lista e i codici
   adminOn('admin:resetAll', () => {
-    state.phase = 'lobby';
-    state.view = 'lobby';
-    state.question = '';
-    state.round = 0;
-    state.participants.clear();
-    state.answers = [];
-    state.answered = new Set();
-    state.teams = null;
-    state.history = [];
-    io.emit('kicked');
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', round: 0, answers: [], answered: new Set(), teams: null, history: [] });
+    state.roster.clear();
+    io.emit('kicked', '');
   });
 
-  socket.on('disconnect', () => {
-    updateOnline();
-    broadcast();
-  });
+  socket.on('disconnect', () => broadcast());
 });
-
-function registerParticipant(deviceId, name) {
-  const existing = state.participants.get(deviceId);
-  const n = clean(name, MAX_NAME);
-  if (!n) return;
-  if (existing) {
-    if (existing.name !== n) {
-      existing.name = n;
-      existing.gender = guessGender(n);
-    }
-    return;
-  }
-  const p = { id: deviceId, name: n, gender: guessGender(n), online: true, joinedAt: Date.now() };
-  state.participants.set(deviceId, p);
-  // Se le squadre esistono già, il ritardatario va nella squadra più adatta
-  if (state.teams) {
-    const idx = bestTeamFor(p.gender, state.teams, (id) => state.participants.get(id)?.gender);
-    state.teams[idx].push(deviceId);
-  }
-}
-
-function archiveRound() {
-  if (state.question && state.answers.length) {
-    state.history.push({ round: state.round, question: state.question, answers: state.answers });
-  }
-}
 
 server.listen(PORT, () => {
   console.log(`\n  Server avviato sulla porta ${PORT}`);

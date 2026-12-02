@@ -19,6 +19,7 @@
     .counter { text-align: right; font-size: .85rem; opacity: .6; margin-top: 4px; }
     .team { border-radius: var(--radius); padding: 28px 20px; text-align: center; color: #fff; font-weight: 900; font-size: 1.6rem; margin-top: 16px; text-shadow: 0 2px 6px rgba(0,0,0,.25); animation: pop .5s ease; }
     .hello { color: #fff; text-align: center; margin-bottom: 16px; font-weight: 700; }
+    .code-input { font-size: 2.2rem; text-align: center; letter-spacing: .4em; font-weight: 900; color: var(--ac-blu); }
     .conn { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); background: var(--errore); color: #fff; padding: 6px 14px; border-radius: 999px; font-size: .85rem; font-weight: 700; }
   </style>
 </head>
@@ -28,12 +29,12 @@
   <main>
     <div id="hello" class="hello hidden"></div>
 
-    <!-- 1. Inserimento nome -->
+    <!-- 1. Inserimento codice -->
     <section id="s-name" class="card hidden">
       <h1>Benvenuto! 👋</h1>
-      <p class="muted">Scrivi il tuo nome per partecipare.</p>
+      <p class="muted">Inserisci il <b>codice numerico</b> che ti hanno dato gli animatori.</p>
       <form id="f-name">
-        <input id="name" maxlength="30" autocomplete="given-name" placeholder="Il tuo nome" required>
+        <input id="code" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="• • • •" required>
         <button type="submit">Entra</button>
         <p class="error" id="e-name"></p>
       </form>
@@ -93,16 +94,19 @@
       ['s-name', 's-wait', 's-question', 's-done'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
     }
 
+    const hello = () => socket.emit('join:hello', { deviceId, code: store.get('ac_code') });
+    socket.on('rehello', hello);
     socket.on('connect', () => {
       $('conn').classList.add('hidden');
-      socket.emit('join:hello', { deviceId, name: store.get('ac_name') });
+      hello();
     });
     socket.on('disconnect', () => $('conn').classList.remove('hidden'));
 
-    socket.on('kicked', () => {
-      store.del('ac_name');
+    socket.on('kicked', (reason) => {
+      store.del('ac_code');
       me = null;
-      $('name').value = '';
+      $('code').value = '';
+      $('e-name').textContent = reason || '';
       $('hello').classList.add('hidden');
       $('team').classList.add('hidden');
       show('s-name');
@@ -111,7 +115,7 @@
     socket.on('me', (s) => {
       const prevRound = me && me.round;
       me = s;
-      if (!s.registered) { show('s-name'); $('hello').classList.add('hidden'); return; }
+      if (!s.registered) { show('s-name'); $('hello').classList.add('hidden'); $('team').classList.add('hidden'); return; }
 
       $('hello').textContent = 'Ciao ' + s.name + '!';
       $('hello').classList.remove('hidden');
@@ -139,11 +143,11 @@
 
     $('f-name').addEventListener('submit', (e) => {
       e.preventDefault();
-      const name = $('name').value.trim();
+      const code = $('code').value.replace(/\D/g, '');
       $('e-name').textContent = '';
-      socket.emit('join:register', { deviceId, name }, (r) => {
+      socket.emit('join:code', { deviceId, code }, (r) => {
         if (!r || !r.ok) return ($('e-name').textContent = (r && r.error) || 'Errore');
-        store.set('ac_name', name);
+        store.set('ac_code', r.code);
       });
     });
 
