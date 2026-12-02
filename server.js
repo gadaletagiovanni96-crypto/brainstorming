@@ -221,6 +221,19 @@ app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] })
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'join.html')));
 app.get('/healthz', (req, res) => res.send('ok'));
 
+// Per il cron-job esterno (es. cron-job.org ogni 10 minuti): tiene attivi server e database
+app.get('/ping', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const t = Date.now();
+    await store.ping();
+    res.json({ ok: true, db: store.kind, ms: Date.now() - t });
+  } catch (err) {
+    console.error('[ping] database non raggiungibile:', err.message);
+    res.status(503).json({ ok: false, db: store.kind, error: 'database non raggiungibile' });
+  }
+});
+
 app.get('/api/info', async (req, res) => {
   const joinUrl = baseUrl(req) + '/';
   const qr = await QRCode.toDataURL(joinUrl, {

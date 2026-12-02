@@ -56,3 +56,10 @@ repository → inserisci `ADMIN_PIN` e `MONGODB_URI` → Deploy.
 ## Note
 - Colori modificabili in `public/style.css` (variabili `--ac-*`).
 - Elenco nomi per il riconoscimento del sesso in `lib/gender.js`.
+
+## Tenere sempre attivi server e database
+
+Il piano Free di Render spegne il servizio dopo 15 minuti senza visite. L'endpoint **`/ping`** risponde
+`{"ok":true}` e fa anche una piccola lettura su MongoDB, così restano attivi entrambi.
+Basta un cron-job esterno gratuito (es. **cron-job.org**) che apre `https://<tuo-servizio>.onrender.com/ping`
+ogni 10 minuti.
