@@ -97,7 +97,7 @@
           <button id="reopen" class="secondary">↺ Riapri</button>
         </div>
         <div class="row" style="margin-top:14px; justify-content: space-between">
-          <label class="chk"><input type="checkbox" id="names"> Mostra i nomi sulle risposte</label>
+          <span class="stats">🔒 Risposte anonime</span>
           <a href="#" id="export" class="stats">⬇ Esporta risposte CSV</a>
         </div>
       </section>
@@ -122,7 +122,7 @@
 
     <div class="col">
       <section class="card">
-        <h3>Risposte <span class="badge" id="acount">0</span></h3>
+        <h3>Risposte anonime <span class="badge" id="acount">0</span></h3>
         <div class="list" id="answers" style="max-height:340px"></div>
       </section>
       <section class="card">
@@ -133,7 +133,7 @@
         <p class="legend" style="margin:0 0 8px"><span class="dot on"></span>collegato · <span class="dot joined"></span>entrato ma offline · <span class="dot"></span>non ancora entrato — clicca un nome per modificarlo</p>
         <div class="list">
           <table>
-            <thead><tr><th>Nome</th><th>Codice</th><th>Sesso</th><th>Risp.</th><th>Squadra</th><th></th></tr></thead>
+            <thead><tr><th>Nome</th><th>Codice</th><th>Sesso</th><th>Squadra</th><th></th></tr></thead>
             <tbody id="people"></tbody>
           </table>
         </div>
@@ -230,7 +230,6 @@
     };
     $('stop').onclick = () => send('admin:stop');
     $('reopen').onclick = () => send('admin:reopen');
-    $('names').onchange = (e) => send('admin:showNames', { value: e.target.checked });
     $('export').onclick = (e) => { e.preventDefault(); location.href = '/api/export.csv?pin=' + encodeURIComponent(pin); };
 
     // --- Squadre ---
@@ -265,13 +264,6 @@
           gb.title = 'Clicca per cambiare';
           gb.onclick = () => send('admin:setGender', { code: p.code, gender: { M: 'F', F: '?', '?': 'M' }[p.gender] });
           g.appendChild(gb);
-          const ans = el('td', null, p.answered ? '✅' : '—');
-          if (p.answered) {
-            const again = el('button', 'small secondary', '↺'); again.title = 'Permetti di rispondere di nuovo';
-            again.style.marginLeft = '4px';
-            again.onclick = () => send('admin:allowAgain', { code: p.code });
-            ans.appendChild(again);
-          }
           const t = el('td');
           if (s.teams) {
             const sel = el('select');
@@ -294,10 +286,10 @@
             send('admin:removeRoster', { code: p.code });
           };
           act.appendChild(rb);
-          tr.append(name, code, g, ans, t, act); tb.appendChild(tr);
+          tr.append(name, code, g, t, act); tb.appendChild(tr);
         });
       if (!s.roster.length) {
-        const tr = el('tr'); const td = el('td', 'stats', 'Nessun ragazzo in lista: aggiungili a sinistra.'); td.colSpan = 6; tr.appendChild(td); tb.appendChild(tr);
+        const tr = el('tr'); const td = el('td', 'stats', 'Nessun ragazzo in lista: aggiungili a sinistra.'); td.colSpan = 5; tr.appendChild(td); tb.appendChild(tr);
       }
     }
 
@@ -308,14 +300,13 @@
       document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === s.view));
       $('phase').textContent = { lobby: '⚪ non avviata', question: '🟢 aperta', closed: '🔴 chiusa' }[s.phase];
       if (!$('q').value && s.question) $('q').value = s.question;
-      $('names').checked = s.showNames;
 
-      $('acount').textContent = s.answers.length;
+      $('acount').textContent = `${s.answers.length} / ${s.roster.filter((p) => p.joined).length}`;
       const a = $('answers'); a.innerHTML = '';
       if (!s.answers.length) a.appendChild(el('p', 'stats', 'Nessuna risposta per ora.'));
       [...s.answers].reverse().forEach((x) => {
         const row = el('div', 'ans');
-        const p = el('p', null, x.text); p.prepend(el('small', null, x.name));
+        const p = el('p', null, x.text);
         const del = el('button', 'small secondary', '🗑'); del.title = 'Elimina risposta (dal proiettore)';
         del.onclick = () => send('admin:deleteAnswer', { id: x.id });
         row.append(p, del); a.appendChild(row);

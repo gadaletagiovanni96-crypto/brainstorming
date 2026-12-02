@@ -28,9 +28,8 @@ const state = {
   view: 'lobby', // lobby | answers | teams
   question: '',
   round: 0,
-  showNames: true,
   roster: new Map(), // code -> { code, name, gender, deviceId, online, joinedAt }
-  answers: [], // { id, code, name, text, ts }
+  answers: [], // { id, text, ts } — ANONIME: non si salva chi ha scritto cosa
   answered: new Set(), // codici che hanno già risposto al round corrente
   teams: null, // array di array di codici
   history: [],
@@ -90,9 +89,8 @@ function publicState() {
     view: state.view,
     question: state.question,
     round: state.round,
-    showNames: state.showNames,
     participants: joined().map((p) => ({ id: p.code, name: p.name })),
-    answers: state.answers.map((a) => ({ id: a.id, text: a.text, name: state.showNames ? a.name : null })),
+    answers: state.answers.map((a) => ({ id: a.id, text: a.text })),
     teams: state.view === 'teams' ? teamsPayload() : null,
   };
 }
@@ -106,10 +104,9 @@ function adminState() {
       gender: r.gender,
       joined: !!r.deviceId,
       online: r.online,
-      answered: state.answered.has(r.code),
       team: teamIndexOf(r.code),
     })),
-    answers: state.answers,
+    answeredCount: state.answered.size,
     teams: teamsPayload(),
   };
 }
@@ -218,9 +215,9 @@ app.get('/api/export.csv', (req, res) => {
   if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
   const rounds = [...state.history];
   if (state.answers.length) rounds.push({ round: state.round, question: state.question, answers: state.answers });
-  const rows = [['round', 'domanda', 'nome', 'risposta', 'ora']];
+  const rows = [['round', 'domanda', 'risposta']];
   for (const r of rounds)
-    for (const a of r.answers) rows.push([r.round, r.question, a.name, a.text, new Date(a.ts).toLocaleTimeString('it-IT')]);
+    for (const a of r.answers) rows.push([r.round, r.question, a.text]);
   csv(res, 'risposte.csv', rows);
 });
 
@@ -271,7 +268,7 @@ io.on('connection', (socket) => {
     const t = clean(text, MAX_ANSWER);
     if (!t) return reply({ ok: false, error: 'La risposta è vuota' });
     state.answered.add(code);
-    state.answers.push({ id: ++answerSeq, code, name: r.name, text: t, ts: Date.now() });
+    state.answers.push({ id: ++answerSeq, text: t, ts: Date.now() });
     reply({ ok: true });
     broadcast();
   });
@@ -345,7 +342,6 @@ io.on('connection', (socket) => {
     if (r.deviceId) kickDevice(r.deviceId, 'Sei stato rimosso dalla lista.');
     state.roster.delete(code);
     state.answered.delete(code);
-    state.answers = state.answers.filter((a) => a.code !== code);
     if (state.teams) state.teams = state.teams.map((t) => t.filter((c) => c !== code));
   });
 
@@ -365,12 +361,7 @@ io.on('connection', (socket) => {
   adminOn('admin:stop', () => { if (state.phase === 'question') state.phase = 'closed'; });
   adminOn('admin:reopen', () => { if (state.question) state.phase = 'question'; });
   adminOn('admin:view', ({ view }) => { if (['lobby', 'answers', 'teams'].includes(view)) state.view = view; });
-  adminOn('admin:showNames', ({ value }) => { state.showNames = !!value; });
   adminOn('admin:deleteAnswer', ({ id }) => { state.answers = state.answers.filter((x) => x.id !== id); });
-  adminOn('admin:allowAgain', ({ code }) => {
-    state.answered.delete(code);
-    state.answers = state.answers.filter((x) => x.code !== code);
-  });
 
   adminOn('admin:makeTeams', ({ includeAbsent }) => {
     const people = (includeAbsent ? [...state.roster.values()] : joined()).map((r) => ({ id: r.code, gender: r.gender }));

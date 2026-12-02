@@ -127,7 +127,6 @@
           shownAnswers.set(a.id, node);
         }
         node.textContent = a.text;
-        if (a.name) node.appendChild(el('span', 'who', '— ' + a.name));
       });
       if (!s.answers.length && !$('answers').querySelector('.empty')) $('answers').appendChild(el('div', 'empty', 'In attesa delle risposte… ✍️'));
       if (s.answers.length) $('answers').querySelector('.empty')?.remove();

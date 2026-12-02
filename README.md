@@ -6,6 +6,8 @@ Web app per incontri di Azione Cattolica:
 - **/admin** → dashboard (protetta da PIN): carichi la lista dei ragazzi (ognuno riceve un codice numerico di 4 cifre), stampi i bigliettini, imposti la domanda, premi START, generi le 6 squadre.
 - **/** → pagina per gli smartphone (ci arrivano dal QR): codice → risposta (una sola per domanda).
 
+Le risposte sono **anonime**: il server non salva chi ha scritto cosa (né sul proiettore, né in dashboard, né nel CSV).
+
 Ogni codice vale su un solo telefono; dalla dashboard si può "scollegare" (🔓) per usarlo su un altro.
 Se il server si riavvia, la dashboard ricarica la lista dal proprio browser e i telefoni si ricollegano da soli.
 
