@@ -22,6 +22,21 @@
     .team .tname { font-weight: 900; font-size: 1.7rem; margin: 2px 0 14px; text-shadow: 0 2px 6px rgba(0,0,0,.25); }
     .team .with { font-weight: 700; font-size: .9rem; margin-bottom: 8px; text-shadow: 0 1px 4px rgba(0,0,0,.25); }
     .team .mates { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+    .team .now { background: #fff; color: var(--ac-blu-scuro); border-radius: 14px; padding: 10px 12px; margin: 0 0 14px; font-weight: 900; font-size: 1.15rem; text-shadow: none; animation: pulse 2s infinite ease-in-out; }
+    .team .now small { display: block; font-size: .78rem; font-weight: 700; opacity: .75; text-transform: uppercase; letter-spacing: .06em; }
+    .team .plan { margin-top: 16px; text-align: left; background: rgba(255,255,255,.95); color: var(--testo); border-radius: 14px; padding: 10px 12px; text-shadow: none; }
+    .team .plan h4 { margin: 0 0 6px; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--ac-blu); }
+    .team .step { display: grid; grid-template-columns: 2.1em 1fr; gap: 4px 8px; padding: 8px 6px; border-top: 1px solid var(--grigio); align-items: center; border-radius: 10px; }
+    .team .step:first-of-type { border-top: 0; }
+    .team .step .n { width: 1.9em; height: 1.9em; border-radius: 50%; background: var(--grigio); color: var(--ac-blu); display: grid; place-items: center; font-weight: 900; }
+    .team .step .w { font-weight: 800; font-size: 1.02rem; }
+    .team .step .c { grid-column: 2; font-size: .82rem; font-weight: 600; color: #56627a; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .team .step .c i { font-style: normal; color: #fff; border-radius: 999px; padding: 2px 8px; font-weight: 800; }
+    .team .step.cur { background: var(--ac-giallo); }
+    .team .step.cur .n { background: var(--ac-blu); color: #fff; }
+    .team .step.done { opacity: .45; }
+    .team .shot { margin-top: 14px; background: var(--ac-giallo); color: var(--ac-blu-scuro); border-radius: 14px; padding: 12px 14px; font-weight: 800; font-size: 1rem; line-height: 1.35; text-shadow: none; border: 3px dashed var(--ac-blu-scuro); }
+    .team .shot b { display: block; font-size: 1.15rem; font-weight: 900; margin-bottom: 2px; }
     .team .mates span { background: rgba(255,255,255,.92); color: var(--testo); border-radius: 999px; padding: 6px 12px; font-weight: 700; font-size: .95rem; }
     #hello { order: -2; }
     .team { margin-bottom: 16px; }
@@ -128,7 +143,7 @@
       $('hello').classList.remove('hidden');
 
       if (s.team) {
-        renderTeam(s.team);
+        renderTeam(s.team, s.currentTurn || 0);
       } else {
         $('team').classList.add('hidden');
       }
@@ -149,9 +164,10 @@
     });
 
     let lastTeamKey = '';
-    function renderTeam(t) {
+    let lastTurn = null;
+    function renderTeam(t, turn) {
       const box = $('team');
-      const key = JSON.stringify(t);
+      const key = JSON.stringify([t, turn]);
       if (key === lastTeamKey && !box.classList.contains('hidden')) return;
       const isNew = box.classList.contains('hidden');
       lastTeamKey = key;
@@ -165,7 +181,40 @@
         t.members.forEach((n) => m.appendChild(el('span', '', n)));
         box.appendChild(m);
       }
+
+      // Rotazione stand
+      const plan = t.plan || [];
+      const cur = plan.find((p) => p.turn === turn);
+      if (cur && cur.where) {
+        const now = el('div', 'now');
+        now.append(el('small', '', `Turno ${turn} · adesso vai a`), document.createTextNode(cur.where));
+        box.insertBefore(now, box.firstChild);
+      }
+      if (plan.length) {
+        const pl = el('div', 'plan');
+        pl.appendChild(el('h4', '', 'Il tuo percorso'));
+        plan.forEach((p) => {
+          const st = el('div', 'step' + (p.turn === turn ? ' cur' : turn && p.turn < turn ? ' done' : ''));
+          const c = el('div', 'c');
+          if (p.with.length) {
+            c.append('insieme alla ');
+            p.with.forEach((w) => { const i = el('i', '', w.name); i.style.background = w.color; c.appendChild(i); });
+          } else c.append('da soli');
+          st.append(el('div', 'n', p.turn), el('div', 'w', p.where || '—'), c);
+          pl.appendChild(st);
+        });
+        box.appendChild(pl);
+        // dove si fanno le attività non c'è campo: il percorso va salvato prima
+        const shot = el('div', 'shot');
+        shot.append(el('b', '', '📸 Fai uno screenshot adesso!'), document.createTextNode('Dove si svolgono le attività non c’è campo: salva questa schermata con la tua squadra e il percorso.'));
+        box.appendChild(shot);
+      }
+
       box.classList.remove('hidden');
+      if (!isNew && lastTurn !== null && turn !== lastTurn && turn > 0) {
+        try { navigator.vibrate && navigator.vibrate([150, 80, 150]); } catch {}
+      }
+      lastTurn = turn;
       if (isNew) {
         try { navigator.vibrate && navigator.vibrate(200); } catch {}
         box.scrollIntoView({ behavior: 'smooth', block: 'center' });

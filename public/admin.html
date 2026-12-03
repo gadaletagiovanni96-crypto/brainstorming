@@ -44,6 +44,16 @@
     .rej-item div { flex: 1; word-break: break-word; }
     .rej-item .who { font-weight: 800; color: var(--errore); }
     .rej-item .meta { font-size: .75rem; color: #6b7a99; }
+    .turnbar { display: flex; gap: 10px; align-items: center; }
+    .turnbar button { flex: 0 0 auto; padding: 10px 16px; }
+    #turn-label { flex: 1; text-align: center; font-weight: 900; color: var(--ac-blu); font-size: 1.05rem; }
+    .rot-wrap { overflow-x: auto; }
+    table.rot { border-collapse: separate; border-spacing: 4px; }
+    table.rot th { position: static; background: none; text-align: center; padding: 2px; }
+    table.rot td { border: 0; padding: 0; }
+    table.rot td.tn { color: #fff; font-weight: 800; font-size: .8rem; padding: 6px 8px; border-radius: 8px; white-space: nowrap; }
+    table.rot input { font-size: .85rem; padding: 6px 8px; border-width: 2px; border-radius: 8px; min-width: 84px; }
+    table.rot th.cur { background: var(--ac-giallo); border-radius: 6px; }
     .ans { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--grigio); }
     .ans p { margin: 0; flex: 1; word-break: break-word; }
     .ans small { color: #6b7a99; font-weight: 700; display: block; }
@@ -133,6 +143,23 @@
         <label class="chk stats" style="margin-top:10px"><input type="checkbox" id="absent"> Includi anche chi non è ancora entrato</label>
         <p class="stats" style="margin:8px 0 0">Il sesso è stimato dal nome: correggilo cliccando M/F/? nella lista. Chi entra dopo viene messo in automatico nella squadra più adatta.</p>
         <div class="teams" id="teams" style="margin-top:12px"></div>
+      </section>
+
+      <section class="card">
+        <h3>4 · Rotazione stand</h3>
+        <div class="turnbar">
+          <button id="turn-prev" class="secondary">◀</button>
+          <div id="turn-label">Non iniziata</div>
+          <button id="turn-next" class="blue">▶</button>
+        </div>
+        <p class="stats" style="margin:8px 0 10px">Con ▶ fai iniziare la rotazione e passi al turno successivo: sui telefoni si evidenzia dove andare. Le squadre che nello stesso turno hanno lo <b>stesso stand</b> risultano "insieme".</p>
+        <div class="rot-wrap"><table class="rot" id="rot"></table></div>
+        <div class="row" style="margin-top:10px">
+          <button id="rot-add" class="secondary small">+ Turno</button>
+          <button id="rot-del" class="secondary small">− Turno</button>
+          <button id="rot-default" class="secondary small">↺ Schema PDF</button>
+        </div>
+        <div class="row" style="margin-top:10px"><button id="rot-save" class="blue">💾 Salva rotazione</button></div>
       </section>
 
       <section class="card">
@@ -239,6 +266,51 @@
     };
     $('save-words').onclick = () => send('admin:setWords', { text: $('words').value }, (r) => r && r.ok && toast(`Filtro aggiornato (${r.count} parole aggiunte)`));
     let wordsLoaded = false;
+
+    // --- Rotazione stand ---
+    const TEAM_COLORS = ['#e63946', '#ffc300', '#2a9d4b', '#1e90ff', '#8e44ad', '#f47c20'];
+    let rot = null; // copia locale modificabile
+    let rotDirty = false;
+    function drawRotation(curTurn) {
+      const t = $('rot'); t.innerHTML = '';
+      const turns = rot[0].length;
+      const hr = el('tr'); hr.appendChild(el('th'));
+      for (let i = 0; i < turns; i++) hr.appendChild(el('th', i + 1 === curTurn ? 'cur' : '', `Turno ${i + 1}`));
+      t.appendChild(hr);
+      rot.forEach((row, ti) => {
+        const tr = el('tr');
+        const n = el('td', 'tn', TEAM_NAMES[ti]); n.style.background = TEAM_COLORS[ti]; tr.appendChild(n);
+        row.forEach((v, i) => {
+          const td = el('td'); const inp = el('input'); inp.value = v; inp.maxLength = 30;
+          inp.oninput = () => { rot[ti][i] = inp.value; rotDirty = true; $('rot-save').textContent = '💾 Salva rotazione *'; };
+          td.appendChild(inp); tr.appendChild(td);
+        });
+        t.appendChild(tr);
+      });
+    }
+    function renderRotation(s) {
+      const turns = s.rotation[0].length;
+      $('turn-label').textContent = s.currentTurn ? `Turno ${s.currentTurn} di ${turns}` : 'Rotazione non iniziata';
+      $('turn-prev').disabled = s.currentTurn <= 0;
+      $('turn-next').disabled = s.currentTurn >= turns;
+      $('turn-next').textContent = s.currentTurn ? '▶' : '▶ Inizia';
+      const editing = rotDirty || $('rot').contains(document.activeElement);
+      if (!editing || !rot) { rot = s.rotation.map((r) => r.slice()); drawRotation(s.currentTurn); }
+      else $('rot').querySelectorAll('th').forEach((th, i) => th.classList.toggle('cur', i > 0 && i === s.currentTurn));
+    }
+    $('turn-prev').onclick = () => S && send('admin:setTurn', { turn: S.currentTurn - 1 });
+    $('turn-next').onclick = () => {
+      if (!S) return;
+      if (rotDirty && !confirm('Hai modifiche alla rotazione non salvate. Continuare senza salvarle?')) return;
+      if (!S.teamsOnPhones && S.teams && confirm('Mostrare anche la squadra e il percorso sui telefoni?')) send('admin:teamsOnPhones', { value: true });
+      send('admin:setTurn', { turn: S.currentTurn + 1 });
+    };
+    $('rot-add').onclick = () => { if (rot[0].length >= 10) return; rot.forEach((r) => r.push('')); rotDirty = true; drawRotation(S.currentTurn); };
+    $('rot-del').onclick = () => { if (rot[0].length <= 1) return; rot.forEach((r) => r.pop()); rotDirty = true; drawRotation(S.currentTurn); };
+    $('rot-default').onclick = () => confirm('Ripristinare la rotazione del PDF (3 turni, Stand A/B/C)?') && (rotDirty = false, $('rot-save').textContent = '💾 Salva rotazione', send('admin:resetRotation'));
+    $('rot-save').onclick = () => send('admin:setRotation', { rotation: rot }, (r) => {
+      if (r && r.ok) { rotDirty = false; $('rot-save').textContent = '💾 Salva rotazione'; toast('Rotazione salvata'); }
+    });
 
     let lastPending = null;
     function renderModeration(s) {
@@ -376,6 +448,7 @@
       S = s;
       if (lastRound !== s.round) { lastRound = s.round; loadArchive(); }
       renderModeration(s);
+      renderRotation(s);
       if (!wordsLoaded) { $('words').value = (s.customWords || []).join('\n'); wordsLoaded = true; }
       $('words-count').textContent = s.customWords && s.customWords.length ? `${s.customWords.length} aggiunte` : '';
       $('store-info').textContent = s.storage === 'MongoDB' ? '💾 Dati salvati su MongoDB' : '⚠️ Nessun database: i dati restano solo in memoria';

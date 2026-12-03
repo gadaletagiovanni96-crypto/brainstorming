@@ -9,7 +9,7 @@
     body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; font-size: clamp(14px, 1.3vw, 28px); }
     header { display: flex; justify-content: space-between; align-items: center; padding: 1.2em 2em .6em; }
     header .brand { font-size: 1.3em; }
-    header .brand .logo { width: 2.2em; height: 2.2em; font-size: .78em; }
+    header .brand .logo { width: 2.8em; height: 2.8em; font-size: .78em; }
     .count { font-weight: 800; font-size: 1.1em; }
     .count b { color: var(--ac-giallo); font-size: 1.4em; }
     .view { flex: 1; min-height: 0; padding: 0 2em 1.5em; }
@@ -42,6 +42,14 @@
     .team { border-radius: 24px; padding: 1em 1.2em; color: #fff; overflow: hidden; box-shadow: 0 12px 30px rgba(0,0,0,.3); animation: pop .5s ease both; display: flex; flex-direction: column; }
     .team h2 { margin: 0 0 .5em; font-size: 1.6em; font-weight: 900; text-shadow: 0 2px 6px rgba(0,0,0,.25); display: flex; justify-content: space-between; }
     .team ul { list-style: none; padding: 0; margin: 0; columns: 2; column-gap: 1em; font-weight: 700; font-size: 1.05em; }
+    .team ul { flex: 1; }
+    .team .plan { display: flex; gap: .4em; flex-wrap: wrap; margin-top: .5em; }
+    .team .plan .step { background: rgba(0,0,0,.22); border-radius: 10px; padding: .25em .6em; font-weight: 800; font-size: .95em; }
+    .team .plan .step b { display: inline-grid; place-items: center; width: 1.4em; height: 1.4em; border-radius: 50%; background: #fff; color: var(--testo); font-size: .8em; margin-right: .2em; }
+    .team .plan .step small { font-weight: 700; opacity: .9; }
+    .team .plan .step.cur { background: #fff; color: var(--testo); box-shadow: 0 0 0 .2em var(--ac-giallo); }
+    .team .plan .step.cur b { background: var(--ac-giallo); }
+    .team .plan .step.done { opacity: .45; }
     .team li { background: rgba(255,255,255,.92); color: var(--testo); border-radius: 10px; padding: .25em .6em; margin-bottom: .35em; break-inside: avoid; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     #fs { position: fixed; right: 12px; bottom: 12px; opacity: .25; }
@@ -132,12 +140,12 @@
       if (s.answers.length) $('answers').querySelector('.empty')?.remove();
 
       // Squadre
-      if (s.view === 'teams') renderTeams(s.teams);
+      if (s.view === 'teams') renderTeams(s.teams, s.currentTurn || 0);
     });
 
     let lastTeamsKey = '';
-    function renderTeams(teams) {
-      const key = JSON.stringify(teams);
+    function renderTeams(teams, turn) {
+      const key = JSON.stringify([teams, turn]);
       if (key === lastTeamsKey) return;
       lastTeamsKey = key;
       const box = $('v-teams'); box.innerHTML = '';
@@ -146,7 +154,19 @@
         const card = el('div', 'team'); card.style.background = t.color; card.style.animationDelay = (i * 0.12) + 's';
         const h = el('h2'); h.append(el('span', null, t.name), el('span', null, t.members.length));
         const ul = el('ul'); t.members.forEach((m) => ul.appendChild(el('li', null, m.name)));
-        card.append(h, ul); box.appendChild(card);
+        card.append(h, ul);
+        if (t.plan && t.plan.length) {
+          const pl = el('div', 'plan');
+          t.plan.forEach((p) => {
+            const st = el('span', 'step' + (p.turn === turn ? ' cur' : turn && p.turn < turn ? ' done' : ''));
+            st.append(el('b', null, p.turn), document.createTextNode(' ' + (p.where || '—').replace(/^stand\s+/i, '')));
+            if (p.with.length) st.title = 'insieme a ' + p.with.map((w) => w.name).join(', ');
+            if (p.with.length) st.append(el('small', null, ' +' + p.with.map((w) => w.name.replace(/^Squadra\s+/i, '')).join(', ')));
+            pl.appendChild(st);
+          });
+          card.appendChild(pl);
+        }
+        box.appendChild(card);
       });
     }
   </script>

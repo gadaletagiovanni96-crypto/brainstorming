@@ -20,6 +20,7 @@ const { TEAMS, makeTeams, bestTeamFor } = require('./lib/teams');
 const { createStore } = require('./lib/store');
 const { codesPdf } = require('./lib/pdf');
 const { checkText } = require('./lib/filter');
+const { DEFAULT_ROTATION, sanitizeRotation, teamPlan } = require('./lib/rotation');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_PIN = process.env.ADMIN_PIN || 'ac2026';
@@ -50,6 +51,8 @@ const state = {
   answered: new Set(), // codici che hanno già risposto al round corrente
   teams: null, // array di array di codici
   teamsOnPhones: false, // se true ogni telefono mostra la propria squadra e i compagni
+  rotation: DEFAULT_ROTATION, // per ogni squadra: stand turno per turno
+  currentTurn: 0, // 0 = rotazione non iniziata
   // Moderazione: le risposte segnalate dal filtro NON vanno sul proiettore finché un animatore
   // non le accetta. Solo per queste si tiene il collegamento con chi le ha scritte.
   moderation: new Map(), // id -> { _id, round, question, text, code, name, matches, status }
@@ -68,6 +71,8 @@ function persistMeta() {
     teams: state.teams,
     teamsOnPhones: state.teamsOnPhones,
     customWords: state.customWords,
+    rotation: state.rotation,
+    currentTurn: state.currentTurn,
     answered: [...state.answered].sort(), // ordinato: non rivela l'ordine di risposta
   });
 }
@@ -124,11 +129,22 @@ function teamsPayload() {
       .map((c) => state.roster.get(c))
       .filter(Boolean)
       .map((p) => ({ code: p.code, name: p.name, gender: p.gender })),
+    plan: planFor(i),
+  }));
+}
+
+// Percorso di una squadra, con nome e colore delle squadre che stanno nello stesso stand
+function planFor(teamIdx) {
+  return teamPlan(state.rotation, teamIdx).map((p) => ({
+    turn: p.turn,
+    where: p.where,
+    with: p.with.map((j) => ({ name: TEAMS[j].name, color: TEAMS[j].color })),
   }));
 }
 
 function publicState() {
   return {
+    currentTurn: state.currentTurn,
     phase: state.phase,
     view: state.view,
     question: state.question,
@@ -157,6 +173,7 @@ function adminState() {
     teams: teamsPayload(),
     teamsOnPhones: state.teamsOnPhones,
     customWords: state.customWords,
+    rotation: state.rotation,
     // in attesa: SENZA nome (si vede solo se la risposta viene rifiutata)
     pending: [...state.moderation.values()]
       .filter((m) => m.status === 'pending')
@@ -173,6 +190,7 @@ function participantState(deviceId) {
   const r = code && state.roster.get(code);
   const t = code ? teamIndexOf(code) : -1;
   return {
+    currentTurn: state.currentTurn,
     registered: !!r,
     name: r ? r.name : null,
     code: r ? r.code : null,
@@ -189,6 +207,7 @@ function participantState(deviceId) {
               .map((c) => state.roster.get(c)?.name)
               .filter(Boolean)
               .sort((a, b) => a.localeCompare(b, 'it')),
+            plan: planFor(t),
           }
         : null,
   };
@@ -535,6 +554,21 @@ io.on('connection', (socket) => {
     state.teamsOnPhones = false;
     if (state.view === 'teams') state.view = 'lobby';
   });
+  adminOn('admin:setRotation', ({ rotation }) => {
+    const r = sanitizeRotation(rotation, TEAMS.length);
+    if (!r) return { ok: false, error: 'Rotazione non valida' };
+    state.rotation = r;
+    state.currentTurn = Math.min(state.currentTurn, r[0].length);
+  });
+  adminOn('admin:resetRotation', () => {
+    state.rotation = DEFAULT_ROTATION;
+    state.currentTurn = Math.min(state.currentTurn, DEFAULT_ROTATION[0].length);
+  });
+  adminOn('admin:setTurn', ({ turn }) => {
+    const n = Number(turn);
+    if (Number.isInteger(n) && n >= 0 && n <= state.rotation[0].length) state.currentTurn = n;
+  });
+
   adminOn('admin:teamsOnPhones', ({ value }) => {
     if (value && !state.teams) return { ok: false, error: 'Prima genera le squadre' };
     state.teamsOnPhones = !!value;
@@ -552,7 +586,7 @@ io.on('connection', (socket) => {
   // Nuovo incontro: tiene lista e codici, scollega i telefoni, azzera domanda e squadre.
   // Le risposte già date restano nell'archivio.
   adminOn('admin:resetSession', () => {
-    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null, teamsOnPhones: false });
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null, teamsOnPhones: false, currentTurn: 0 });
     for (const r of state.roster.values()) {
       if (r.deviceId) kickDevice(r.deviceId, '');
       r.deviceId = null;
@@ -563,7 +597,7 @@ io.on('connection', (socket) => {
 
   // Cancella lista e codici (l'archivio risposte resta)
   adminOn('admin:resetAll', () => {
-    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null, teamsOnPhones: false });
+    Object.assign(state, { phase: 'lobby', view: 'lobby', question: '', answers: [], answered: new Set(), teams: null, teamsOnPhones: false, currentTurn: 0 });
     state.roster.clear();
     store.clearParticipants();
     io.emit('kicked', '');
@@ -602,6 +636,8 @@ async function main() {
       teams: Array.isArray(m.teams) ? m.teams : null,
       teamsOnPhones: !!m.teamsOnPhones && Array.isArray(m.teams),
       customWords: Array.isArray(m.customWords) ? m.customWords : [],
+      rotation: sanitizeRotation(m.rotation, TEAMS.length) || DEFAULT_ROTATION,
+      currentTurn: Number.isInteger(m.currentTurn) ? m.currentTurn : 0,
       answered: new Set(m.answered || []),
     });
   }
