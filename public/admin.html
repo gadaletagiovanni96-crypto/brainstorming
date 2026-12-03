@@ -163,6 +163,7 @@
           <button id="rot-default" class="secondary small">↺ Schema PDF</button>
         </div>
         <div class="row" style="margin-top:10px"><button id="rot-save" class="blue">💾 Salva rotazione</button></div>
+        <div class="row" style="margin-top:10px"><button id="rot-pdf" class="secondary">📄 PDF cartelli stand (dietroporta)</button></div>
       </section>
 
       <section class="card">
@@ -311,6 +312,10 @@
     $('rot-add').onclick = () => { if (rot[0].length >= 10) return; rot.forEach((r) => r.push('')); rotDirty = true; drawRotation(S.currentTurn); };
     $('rot-del').onclick = () => { if (rot[0].length <= 1) return; rot.forEach((r) => r.pop()); rotDirty = true; drawRotation(S.currentTurn); };
     $('rot-default').onclick = () => confirm('Ripristinare la rotazione del PDF (3 turni, Stand A/B/C)?') && (rotDirty = false, $('rot-save').textContent = '💾 Salva rotazione', send('admin:resetRotation'));
+    $('rot-pdf').onclick = () => {
+      if (rotDirty && !confirm('Hai modifiche alla rotazione non salvate: il PDF userà la rotazione salvata. Continuare?')) return;
+      window.open('/api/stands.pdf?pin=' + encodeURIComponent(pin), '_blank');
+    };
     $('rot-save').onclick = () => send('admin:setRotation', { rotation: rot }, (r) => {
       if (r && r.ok) { rotDirty = false; $('rot-save').textContent = '💾 Salva rotazione'; toast('Rotazione salvata'); }
     });

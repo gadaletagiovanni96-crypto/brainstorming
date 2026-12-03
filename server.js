@@ -19,6 +19,7 @@ const { guessGender } = require('./lib/gender');
 const { TEAMS, makeTeams, bestTeamFor } = require('./lib/teams');
 const { createStore } = require('./lib/store');
 const { codesPdf } = require('./lib/pdf');
+const { standsPdf } = require('./lib/standsPdf');
 const { checkText } = require('./lib/filter');
 const { DEFAULT_ROTATION, sanitizeRotation, teamPlan } = require('./lib/rotation');
 
@@ -355,6 +356,12 @@ app.get('/api/archive', async (req, res) => {
 });
 
 const sortedRoster = () => [...state.roster.values()].sort((a, b) => a.name.localeCompare(b.name, 'it'));
+
+// Cartelli A4 "dietroporta" degli stand, dalla rotazione salvata
+app.get('/api/stands.pdf', (req, res) => {
+  if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
+  standsPdf(res, state.rotation);
+});
 
 app.get('/api/codes.pdf', async (req, res) => {
   if (req.query.pin !== ADMIN_PIN) return res.status(403).send('PIN errato');
