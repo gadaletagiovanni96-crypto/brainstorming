@@ -475,6 +475,16 @@ io.on('connection', (socket) => {
     if (r && n.length >= 2) { r.name = n; saveP(r); }
   });
 
+  // Permette a un ragazzo di inviare un'altra risposta alla domanda in corso.
+  // La risposta già data resta (è anonima, non si sa quale sia): si toglie a mano con il cestino.
+  adminOn('admin:allowAgain', ({ code }) => {
+    const r = state.roster.get(code);
+    if (!r) return { ok: false, error: 'Ragazzo non trovato' };
+    if (!state.question) return { ok: false, error: 'Non c\'è nessuna domanda avviata' };
+    state.answered.delete(code);
+    return { ok: true, name: r.name, open: state.phase === 'question' };
+  });
+
   adminOn('admin:release', ({ code }) => {
     // scollega il telefono dal codice (es. ragazzo che ha cambiato telefono)
     const r = state.roster.get(code);

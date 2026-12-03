@@ -74,6 +74,7 @@
       <span class="badge">Domanda</span>
       <h2 id="question" style="margin-top:10px"></h2>
       <form id="f-answer">
+        <p id="again" class="hidden" style="margin:0 0 10px;padding:10px 12px;border-radius:12px;background:var(--ac-giallo);color:var(--ac-blu-scuro);font-weight:800">✏️ Puoi inviare un'altra risposta: correggila e premi di nuovo Invia.</p>
         <textarea id="answer" maxlength="280" placeholder="Scrivi qui la tua risposta…" required></textarea>
         <div class="counter"><span id="count">0</span>/280</div>
         <button type="submit">Invia risposta</button>
@@ -136,6 +137,7 @@
 
     socket.on('me', (s) => {
       const prevRound = me && me.round;
+      const wasAnswered = me && me.answered;
       me = s;
       if (!s.registered) { show('s-name'); $('hello').classList.add('hidden'); $('team').classList.add('hidden'); return; }
 
@@ -150,9 +152,10 @@
 
       // la squadra va in cima, tranne mentre il ragazzo sta scrivendo la risposta
       $('team').style.order = s.phase === 'question' && !s.answered ? 1 : -1;
-      if (s.answered) return show('s-done');
+      if (s.answered) { $('again').classList.add('hidden'); return show('s-done'); }
       if (s.phase === 'question') {
-        if (prevRound !== s.round) { $('answer').value = ''; $('count').textContent = '0'; $('e-answer').textContent = ''; }
+        if (prevRound !== s.round) { $('answer').value = ''; $('count').textContent = '0'; $('e-answer').textContent = ''; $('again').classList.add('hidden'); }
+        else if (wasAnswered) $('again').classList.remove('hidden'); // l'animatore ha permesso un'altra risposta
         $('question').textContent = s.question;
         return show('s-question');
       }

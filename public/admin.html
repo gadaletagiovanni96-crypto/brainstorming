@@ -426,6 +426,14 @@
           } else t.textContent = '—';
           const act = el('td'); act.style.whiteSpace = 'nowrap';
           if (p.joined) {
+            const again = el('button', 'small secondary', '🔄'); again.title = 'Permetti di inviare un\'altra risposta';
+            again.style.marginRight = '4px';
+            again.onclick = () => {
+              if (!confirm(`Permettere a ${p.name} di inviare un'altra risposta?\n\nLa risposta già inviata resta: se è sbagliata toglila con 🗑 nell'elenco "Risposte anonime".`)) return;
+              send('admin:allowAgain', { code: p.code }, (r) => r && r.ok &&
+                toast(r.open ? `${r.name} può inviare un'altra risposta` : `${r.name} potrà rispondere di nuovo quando riapri le risposte`));
+            };
+            act.appendChild(again);
             const rel = el('button', 'small secondary', '🔓'); rel.title = 'Scollega il telefono (per usare il codice su un altro telefono)';
             rel.onclick = () => confirm(`Scollegare il telefono di ${p.name}? Potrà reinserire il codice ${p.code}.`) && send('admin:release', { code: p.code });
             act.appendChild(rel);
