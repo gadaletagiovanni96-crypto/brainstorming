@@ -11,6 +11,10 @@ Web app per gli incontri dell'ACR Sant'Achille:
 Le risposte sono **anonime**: il server non salva chi ha scritto cosa (né sul proiettore, né in dashboard,
 né nel database, né nel CSV).
 
+**Ragazzi vivaci** (⚡ in dashboard, oppure `; V` nella lista incollata): la divisione in 6 squadre li
+distribuisce in modo uniforme (scarto massimo 1 tra le squadre) mantenendo il bilanciamento maschi/femmine.
+L'informazione resta solo in dashboard: non arriva mai al proiettore né ai telefoni.
+
 **Filtro risposte inopportune** (`lib/filter.js`, gratuito, nessun servizio esterno): le risposte con
 parolacce, bestemmie o insulti (anche storpiati: `str0nzo`, `c a z z o`, `d1o c4ne`) non vanno sul proiettore
 ma nel riquadro "Da controllare" della dashboard, senza nome. Se l'animatore le **accetta** diventano anonime

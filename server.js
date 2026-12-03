@@ -102,11 +102,22 @@ function newCode() {
 }
 
 // Formati accettati: "Mario Rossi", "Mario Rossi; M", "Andrea Bianchi, F", "Andrea (F)", "Andrea<TAB>F"
+// Formati accettati: "Mario Rossi", "Mario Rossi; M", "Mario Rossi; M; V", "Andrea (F)", "Luca Neri *"
+//   M / F = sesso   ·   V, vivace oppure * = ragazzo vivace
 function parseLine(line) {
-  const m = line.match(/^(.*?)\s*(?:[;,\t|]\s*\(?([MFmf])\)?|\(([MFmf])\))\s*$/);
-  const name = clean(m ? m[1] : line, MAX_NAME);
-  const g = m ? (m[2] || m[3]).toUpperCase() : null;
-  return name.length >= 2 ? { name, gender: g || guessGender(name) } : null;
+  let rest = String(line || '');
+  let gender = null;
+  let lively = false;
+  for (;;) {
+    const m = rest.match(/^(.*?)\s*(?:[;,\t|]\s*\(?(m|f|v|vivace|\*)\)?|\((m|f|v|vivace)\)|\*)\s*$/i);
+    if (!m || m[1].trim().length < 2) break;
+    const tok = (m[2] || m[3] || '*').toLowerCase();
+    if (tok === 'm' || tok === 'f') gender = gender || tok.toUpperCase();
+    else lively = true;
+    rest = m[1];
+  }
+  const name = clean(rest, MAX_NAME);
+  return name.length >= 2 ? { name, gender: gender || guessGender(name), lively } : null;
 }
 
 // Pubblica una risposta anonima (sul proiettore se è del round in corso, e nell'archivio)
@@ -121,14 +132,15 @@ function teamIndexOf(code) {
   return state.teams.findIndex((t) => t.includes(code));
 }
 
-function teamsPayload() {
+// withPrivate = dati solo per la dashboard (es. ragazzi vivaci): mai su proiettore o telefoni
+function teamsPayload(withPrivate = false) {
   if (!state.teams) return null;
   return state.teams.map((members, i) => ({
     ...TEAMS[i],
     members: members
       .map((c) => state.roster.get(c))
       .filter(Boolean)
-      .map((p) => ({ code: p.code, name: p.name, gender: p.gender })),
+      .map((p) => ({ code: p.code, name: p.name, gender: p.gender, ...(withPrivate ? { lively: !!p.lively } : {}) })),
     plan: planFor(i),
   }));
 }
@@ -164,13 +176,14 @@ function adminState() {
       code: r.code,
       name: r.name,
       gender: r.gender,
+      lively: !!r.lively,
       joined: !!r.deviceId,
       online: r.online,
       team: teamIndexOf(r.code),
     })),
     answeredCount: state.answered.size,
     storage: store.kind,
-    teams: teamsPayload(),
+    teams: teamsPayload(true),
     teamsOnPhones: state.teamsOnPhones,
     customWords: state.customWords,
     rotation: state.rotation,
@@ -262,7 +275,7 @@ function claim(deviceId, rawCode) {
     r.joinedAt = Date.now();
     saveP(r);
     if (state.teams && teamIndexOf(code) < 0) {
-      const idx = bestTeamFor(r.gender, state.teams, (c) => state.roster.get(c)?.gender);
+      const idx = bestTeamFor(r, state.teams, (c) => state.roster.get(c));
       state.teams[idx].push(code);
     }
   }
@@ -444,7 +457,7 @@ io.on('connection', (socket) => {
       if (!p || existing.has(p.name.toLowerCase())) { skipped++; continue; }
       if (state.roster.size >= MAX_ROSTER) return { ok: false, error: `Massimo ${MAX_ROSTER} ragazzi` };
       const code = newCode();
-      const r = { code, name: p.name, gender: p.gender, deviceId: null, online: false, joinedAt: null };
+      const r = { code, name: p.name, gender: p.gender, lively: p.lively, deviceId: null, online: false, joinedAt: null };
       state.roster.set(code, r);
       saveP(r);
       existing.add(p.name.toLowerCase());
@@ -461,7 +474,7 @@ io.on('connection', (socket) => {
       const name = clean(r.name, MAX_NAME);
       if (code.length < 4 || name.length < 2 || state.roster.has(code)) continue;
       const gender = ['M', 'F', '?'].includes(r.gender) ? r.gender : guessGender(name);
-      const p = { code, name, gender, deviceId: null, online: false, joinedAt: null };
+      const p = { code, name, gender, lively: !!r.lively, deviceId: null, online: false, joinedAt: null };
       state.roster.set(code, p);
       saveP(p);
     }
@@ -555,7 +568,7 @@ io.on('connection', (socket) => {
   });
 
   adminOn('admin:makeTeams', ({ includeAbsent }) => {
-    const people = (includeAbsent ? [...state.roster.values()] : joined()).map((r) => ({ id: r.code, gender: r.gender }));
+    const people = (includeAbsent ? [...state.roster.values()] : joined()).map((r) => ({ id: r.code, gender: r.gender, lively: !!r.lively }));
     if (!people.length) return { ok: false, error: includeAbsent ? 'La lista è vuota' : 'Nessun ragazzo è ancora entrato' };
     state.teams = makeTeams(people);
   });
@@ -583,6 +596,11 @@ io.on('connection', (socket) => {
     if (value && !state.teams) return { ok: false, error: 'Prima genera le squadre' };
     state.teamsOnPhones = !!value;
   });
+  adminOn('admin:setLively', ({ code, value }) => {
+    const r = state.roster.get(code);
+    if (r) { r.lively = !!value; saveP(r); }
+  });
+
   adminOn('admin:setGender', ({ code, gender }) => {
     const r = state.roster.get(code);
     if (r && ['M', 'F', '?'].includes(gender)) { r.gender = gender; saveP(r); }
@@ -634,7 +652,7 @@ async function main() {
   store = await createStore();
   const saved = await store.load();
   for (const p of saved.participants) {
-    state.roster.set(p._id, { code: p._id, name: p.name, gender: p.gender, deviceId: p.deviceId || null, online: false, joinedAt: p.joinedAt || null });
+    state.roster.set(p._id, { code: p._id, name: p.name, gender: p.gender, lively: !!p.lively, deviceId: p.deviceId || null, online: false, joinedAt: p.joinedAt || null });
   }
   if (saved.meta) {
     const m = saved.meta;

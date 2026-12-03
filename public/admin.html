@@ -28,6 +28,9 @@
     .dot.on { background: var(--ok); }
     .g { width: 34px; padding: 6px 0; font-size: .85rem; border-radius: 10px; box-shadow: none; }
     .g.M { background: #d7e6ff; color: #1652b8; }
+    .lv { width: 34px; padding: 6px 0; font-size: .9rem; border-radius: 10px; box-shadow: none; background: #f1f3f8; filter: grayscale(1); opacity: .35; }
+    .lv.on { background: #fff1c2; filter: none; opacity: 1; box-shadow: 0 0 0 2px #f0a500 inset; }
+    .team span.lively { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ac-blu-scuro); }
     .g.F { background: #ffd9e4; color: #b8164f; }
     .g.\? { background: #eee; color: #777; }
     select { font-family: inherit; font-size: .85rem; padding: 6px; border-radius: 8px; border: 2px solid var(--grigio); max-width: 120px; }
@@ -90,7 +93,7 @@
     <div class="col">
       <section class="card">
         <h3>1 · Lista ragazzi</h3>
-        <p class="stats" style="margin:0 0 8px">Un nome per riga (prima il nome, poi il cognome). Puoi forzare il sesso aggiungendo <code>; M</code> o <code>; F</code>.</p>
+        <p class="stats" style="margin:0 0 8px">Un nome per riga (prima il nome, poi il cognome). Puoi forzare il sesso aggiungendo <code>; M</code> o <code>; F</code> e segnare un ragazzo <b>vivace</b> con <code>; V</code> (es. <code>Luca Neri; V</code>). Il ⚡ si può anche attivare dopo, nella lista.</p>
         <textarea id="roster-in" placeholder="Giulia Rossi&#10;Marco Bianchi&#10;Andrea Verdi; F"></textarea>
         <div class="row" style="margin-top:10px">
           <button id="add" class="blue">➕ Aggiungi e genera codici</button>
@@ -198,7 +201,7 @@
         <p class="legend" style="margin:0 0 8px"><span class="dot on"></span>collegato · <span class="dot joined"></span>entrato ma offline · <span class="dot"></span>non ancora entrato — clicca un nome per modificarlo</p>
         <div class="list">
           <table>
-            <thead><tr><th>Nome</th><th>Codice</th><th>Sesso</th><th>Squadra</th><th></th></tr></thead>
+            <thead><tr><th>Nome</th><th>Codice</th><th>Sesso</th><th title="Ragazzo vivace: le squadre li distribuiscono in modo uniforme. Visibile solo qui.">Vivace</th><th>Squadra</th><th></th></tr></thead>
             <tbody id="people"></tbody>
           </table>
         </div>
@@ -411,6 +414,10 @@
           name.append(el('span', 'dot' + (p.online ? ' on' : p.joined ? ' joined' : '')), document.createTextNode(p.name));
           name.onclick = () => { const n = prompt('Nome', p.name); if (n && n.trim() !== p.name) send('admin:rename', { code: p.code, name: n }); };
           const code = el('td', 'code', p.code);
+          const lvTd = el('td'); const lvB = el('button', 'lv' + (p.lively ? ' on' : ''), '⚡');
+          lvB.title = p.lively ? 'Vivace (clicca per togliere)' : 'Segna come vivace';
+          lvB.onclick = () => send('admin:setLively', { code: p.code, value: !p.lively });
+          lvTd.appendChild(lvB);
           const g = el('td'); const gb = el('button', 'g ' + p.gender, p.gender);
           gb.title = 'Clicca per cambiare';
           gb.onclick = () => send('admin:setGender', { code: p.code, gender: { M: 'F', F: '?', '?': 'M' }[p.gender] });
@@ -445,10 +452,10 @@
             send('admin:removeRoster', { code: p.code });
           };
           act.appendChild(rb);
-          tr.append(name, code, g, t, act); tb.appendChild(tr);
+          tr.append(name, code, g, lvTd, t, act); tb.appendChild(tr);
         });
       if (!s.roster.length) {
-        const tr = el('tr'); const td = el('td', 'stats', 'Nessun ragazzo in lista: aggiungili a sinistra.'); td.colSpan = 5; tr.appendChild(td); tb.appendChild(tr);
+        const tr = el('tr'); const td = el('td', 'stats', 'Nessun ragazzo in lista: aggiungili a sinistra.'); td.colSpan = 6; tr.appendChild(td); tb.appendChild(tr);
       }
     }
 
@@ -460,7 +467,7 @@
       if (!wordsLoaded) { $('words').value = (s.customWords || []).join('\n'); wordsLoaded = true; }
       $('words-count').textContent = s.customWords && s.customWords.length ? `${s.customWords.length} aggiunte` : '';
       $('store-info').textContent = s.storage === 'MongoDB' ? '💾 Dati salvati su MongoDB' : '⚠️ Nessun database: i dati restano solo in memoria';
-      if (s.roster.length) ls.set(BACKUP, JSON.stringify(s.roster.map(({ code, name, gender }) => ({ code, name, gender }))));
+      if (s.roster.length) ls.set(BACKUP, JSON.stringify(s.roster.map(({ code, name, gender, lively }) => ({ code, name, gender, lively }))));
 
       document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.view === s.view));
       $('phase').textContent = { lobby: '⚪ non avviata', question: '🟢 aperta', closed: '🔴 chiusa' }[s.phase];
@@ -483,7 +490,7 @@
 
       const pool = $('absent').checked ? s.roster : s.roster.filter((p) => p.joined);
       const cnt = (g) => pool.filter((p) => p.gender === g).length;
-      $('gstats').textContent = `♀ ${cnt('F')} · ♂ ${cnt('M')} · ? ${cnt('?')}`;
+      $('gstats').textContent = `♀ ${cnt('F')} · ♂ ${cnt('M')} · ? ${cnt('?')} · ⚡ ${pool.filter((p) => p.lively).length}`;
 
       $('phones').disabled = !s.teams;
       $('phones').className = s.teamsOnPhones ? 'blue' : 'secondary';
@@ -492,8 +499,9 @@
       (s.teams || []).forEach((t) => {
         const c = el('div', 'team'); c.style.background = t.color;
         const f = t.members.filter((m) => m.gender === 'F').length, m = t.members.filter((m) => m.gender === 'M').length;
-        c.appendChild(el('b', null, `${t.name} (${t.members.length}) ♀${f} ♂${m}`));
-        t.members.forEach((m) => c.appendChild(el('span', null, m.name)));
+        const lv = t.members.filter((x) => x.lively).length;
+        c.appendChild(el('b', null, `${t.name} (${t.members.length}) ♀${f} ♂${m}` + (lv ? ` ⚡${lv}` : '')));
+        t.members.forEach((m) => { const sp = el('span', m.lively ? 'lively' : null, (m.lively ? '⚡ ' : '') + m.name); c.appendChild(sp); });
         tbox.appendChild(c);
       });
     });
